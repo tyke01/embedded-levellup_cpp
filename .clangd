@@ -1,0 +1,23 @@
+CompileFlags:
+  Remove:
+    - -mlongcalls
+    - -mtext-section-literals
+    - -mfix-esp32-psram-cache-issue
+    - -fstrict-volatile-bitfields
+    - -fno-tree-switch-conversion
+    - -free
+    - -fno-jump-tables
+    - -freorder-blocks
+  Add:
+    - -Wno-unknown-warning-option
+
+Diagnostics:
+  Suppress:
+    - drv_unknown_argument
+    - drv_unknown_argument_with_suggestion
+
+Index:
+  Background: Build
+
+Completion:
+  AllScopes: Yes
