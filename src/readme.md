@@ -1,42 +1,20 @@
-# Memory, Part 1 — Where does a variable live?
+# Memory, Part 2 — The stack
 
-You type every line. Nothing appears in your file that you didn't put there yourself.
+Picks up from Part 1. You still type every line.
 
-**Only one idea in this whole document:**
+**One idea in this document:**
 
-> Every variable sits at some numbered slot in memory. That number is its *address*.
-> Different kinds of variables land in different *neighbourhoods* of numbers.
-> Read the address, and you know which neighbourhood.
+> Local variables live in a scratch area called the **stack**. It is handed out when
+> a function is called and **taken straight back** when the function returns — and
+> then handed to somebody else. Your bytes are not yours for long.
 
-That's all. Stack, heap, arrays, strings — all later. Get this one first.
-
----
-
-## Setup
-
-```
-mkdir memory-lab && cd memory-lab
-pio project init --board esp32dev
-```
-
-Open `platformio.ini` and add one line so the serial monitor speed matches your code:
-
-```ini
-[env:esp32dev]
-platform = espressif32
-board = esp32dev
-framework = arduino
-
-monitor_speed = 115200
-```
-
-Now create `src/main.cpp`, empty. We build it up from nothing.
+Everything below is a consequence of that one sentence.
 
 ---
 
-## Step 1 — Prove the chip is alive
+## Step 1 — Three locals
 
-Type this. All of it. Nothing more.
+Fresh `setup()`. Keep the `Serial.begin` + `delay`, drop the rest.
 
 ```cpp
 #include <Arduino.h>
@@ -45,244 +23,304 @@ void setup() {
     Serial.begin(115200);
     delay(2000);
 
-    Serial.println("alive");
+    int a = 1;
+    int b = 2;
+    int c = 3;
+
+    Serial.printf("&a: %p\n", (void*)&a);
+    Serial.printf("&b: %p\n", (void*)&b);
+    Serial.printf("&c: %p\n", (void*)&c);
 }
 
 void loop() {}
 ```
 
 ```
-pio run -t upload -t monitor
+&a: 0x3ffb2214
+&b: 0x3ffb2210
+&c: 0x3ffb220c
 ```
 
-You should see `alive`.
+Three ints, declared in order, and each address is **4 lower** than the one before.
+(Your compiler may order them differently — that's allowed. But they'll be packed
+tight, 4 bytes apart.)
 
-**Why `delay(2000)`?** The USB serial port takes a moment to come up after the chip
-resets. Without the delay, your first prints go out before anything is listening and
-you just... never see them. This wastes an hour of everyone's life exactly once.
-
-If `alive` didn't appear, stop here and fix it. Nothing below works otherwise.
+They're not scattered. They're stacked, right against each other. Hence the name.
 
 ---
 
-## Step 2 — A variable, and its value
+## Step 2 — What happens when you call a function
 
-Add two lines inside `setup()`, after the `alive`:
+Add a function *above* `setup()`:
 
 ```cpp
-    int x = 42;
-    Serial.printf("value of x: %d\n", x);
+void level1() {
+    int marker = 11;
+    Serial.printf("  level1 marker: %p\n", (void*)&marker);
+}
 ```
 
-Output:
+And call it at the end of `setup()`:
+
+```cpp
+    Serial.printf("about to call level1\n");
+    level1();
+```
 
 ```
-value of x: 42
+&a: 0x3ffb2214
+&b: 0x3ffb2210
+&c: 0x3ffb220c
+about to call level1
+  level1 marker: 0x3ffb21e0     <- lower still
 ```
 
-Nothing surprising. `%d` means "put an integer here". This is just so `printf` is
-familiar before we ask it to do something stranger.
+`level1`'s local landed **below** `setup`'s locals. Not next to them, not on top —
+below, in fresh territory.
+
+**The mechanism:** the chip keeps one register called the **stack pointer**. It's just
+a number: "the boundary of what's currently in use." Call a function, and the stack
+pointer moves *down* to carve out room for that function's locals. That chunk is
+called a **stack frame**.
 
 ---
 
-## Step 3 — The address of that variable ⭐
+## Step 3 — Deeper ⭐
 
-This is the step that matters. Add one more line:
+Add two more, each calling the next:
 
 ```cpp
-    Serial.printf("address of x: %p\n", (void*)&x);
+void level3() {
+    int marker = 33;
+    Serial.printf("      level3 marker: %p\n", (void*)&marker);
+}
+
+void level2() {
+    int marker = 22;
+    Serial.printf("    level2 marker: %p\n", (void*)&marker);
+    level3();
+}
 ```
 
-Predict: what will that print? Write down a guess.
+and make `level1` call `level2()`.
 
-Now flash it.
+**Predict:** will level3's address be higher or lower than level1's?
 
 ```
-value of x: 42
-address of x: 0x3ffb2210
+  level1 marker: 0x3ffb21e0
+    level2 marker: 0x3ffb21c0
+      level3 marker: 0x3ffb21a0
 ```
 
-(Your exact number will differ. That's fine — and worth noticing on its own.)
+Each nested call carves out another frame, further down. The stack **grows downward**
+on this chip. Nest 100 functions deep, and you are 100 frames — thousands of bytes —
+below where you started.
 
-**Read that carefully.** `x` is not floating in some abstract cloud. `x` is a name
-for **four specific bytes**, sitting at slot number `0x3ffb2210` in the chip's memory.
-The compiler picked that slot. From now on, `x` means "the bytes at 0x3ffb2210".
+That should immediately raise a question: *what's down there? What happens when I run
+out?* Hold that thought until Step 7.
 
-Two new pieces of syntax:
+---
+
+## Step 4 — The frames are given BACK ⭐⭐
+
+This is the step that changes how you read code. Call `level1()` **twice** in a row:
+
+```cpp
+    level1();
+    level1();
+```
+
+**Predict:** two calls, two different `marker` variables. Two different addresses?
+
+```
+  level1 marker: 0x3ffb21e0
+  level1 marker: 0x3ffb21e0     <- THE SAME ADDRESS
+```
+
+The same bytes. Both times.
+
+When `level1` returned the first time, the stack pointer moved back **up**. That memory
+wasn't cleaned, or zeroed, or marked dead. It was simply declared *available again*.
+The second call carved a frame in exactly the same place and reused the exact same bytes.
+
+**This is why the stack is fast.** Allocating a local costs nothing — no bookkeeping,
+no search for free space, no allocator. It's one register moving down. Freeing costs
+nothing — that same register moves back up. That's it. That's the whole system.
+
+And it's also why the stack is dangerous, which is Step 6.
+
+---
+
+## Step 5 — Scope: bytes die at the closing brace
+
+Add this inside `setup()`:
+
+```cpp
+    {
+        int inner = 5;
+        Serial.printf("inner:  %p\n", (void*)&inner);
+    }   // <-- 'inner' is destroyed HERE. Exactly here. At this brace.
+
+    {
+        int other = 6;
+        Serial.printf("other:  %p\n", (void*)&other);
+    }
+```
+
+```
+inner:  0x3ffb2208
+other:  0x3ffb2208     <- same slot, reused
+```
+
+`inner` and `other` never coexisted, so the compiler gave them the same bytes.
+
+Two words that get confused constantly, and are **not the same thing**:
 
 | | |
 |---|---|
-| `&x` | "the address of x" — asks *where does x live?* |
-| `%p` | printf's format for an address (prints it as hex) |
-| `(void*)` | shuts up a compiler warning; `%p` officially wants a `void*`. Ignore it for now. |
+| **scope** | where the *name* is visible to you. A compile-time thing. |
+| **lifetime** | when the *bytes* are valid. A run-time thing. |
 
-**You already know `&` from Go.** Same meaning. Nothing new. What's new is that C++
-lets you *look at the number*, and the number turns out to be meaningful.
+`inner`'s scope ends at the brace. `inner`'s lifetime also ends at the brace. For
+ordinary locals these line up, which is exactly why it's easy to assume they always do.
+
+They don't. Next step.
 
 ---
 
-## Step 4 — Storing an address in a variable
+## Step 6 — The bug ⭐⭐⭐
 
-An address is just a number. Numbers can be stored in variables. A variable that
-stores an address is called a **pointer**.
+This is the one. Add this function above `setup()`:
 
 ```cpp
-    int* p = &x;
-
-    Serial.printf("p holds:      %p\n", (void*)p);
-    Serial.printf("address of p: %p\n", (void*)&p);
-    Serial.printf("p points to:  %d\n", *p);
+int* makeGhost() {
+    int localValue = 12345;
+    return &localValue;        // return the ADDRESS of a local
+}
 ```
 
-Output:
+Your compiler will warn you here. **Read the warning.** Then keep going anyway — we're
+doing this on purpose, once, so you never do it by accident.
+
+And a second, totally unrelated function:
+
+```cpp
+void somethingElse() {
+    int junk[8];
+    for (int i = 0; i < 8; i++) junk[i] = 777;
+    Serial.printf("(somethingElse ran)\n");
+}
+```
+
+Now, in `setup()`:
+
+```cpp
+    int* ghost = makeGhost();
+
+    Serial.printf("ghost points to: %p\n", (void*)ghost);
+    Serial.printf("read it now:     %d\n", *ghost);
+
+    somethingElse();
+
+    Serial.printf("read it again:   %d\n", *ghost);
+```
+
+**Predict before you flash.** Does it crash? Does it print 12345? Something else?
 
 ```
-p holds:      0x3ffb2210     <- same as &x. Of course. That's what we put in it.
-address of p: 0x3ffb220c     <- DIFFERENT. p is its own variable, in its own slot!
-p points to:  42
+ghost points to: 0x3ffb21e0
+read it now:     12345          <- ...it worked?!
+(somethingElse ran)
+read it again:   777            <- garbage
 ```
 
-Sit with the middle line for a second. **`p` is a variable too.** It has its own four
-bytes, at its own address. Those four bytes happen to contain the *number* `0x3ffb2210`.
-That's the entire mechanism. A pointer is a variable holding a number, and we've agreed
-to treat that number as a location.
+Go through what happened, slowly:
 
-`int*` reads as "pointer to int". The `*` is part of the *type*.
+1. `makeGhost()` got a frame. `localValue` was put at `0x3ffb21e0`.
+2. `makeGhost()` **returned**. The stack pointer moved up. `0x3ffb21e0` is now marked
+   available — **but nobody erased it.** The number 12345 is still sitting in those bytes.
+3. We read it immediately. It says 12345. *It looks like it worked.*
+4. Then we called `somethingElse()`. It got a frame — **in the same place**, exactly as
+   Step 4 taught us. Its `junk` array wrote 777 over those bytes.
+5. Now `*ghost` reads 777. Or whatever. Depends entirely on what ran in between.
 
-And one more piece of syntax:
+**The pointer was never wrong.** `0x3ffb21e0` was a perfectly valid address the whole
+time. The pointer held the address of something that had **stopped existing**.
 
-| | |
-|---|---|
-| `*p` | "go to the address stored in p, and use what's there" |
+Nothing told you. No crash, no exception, no null check that would have caught it. The
+first read even *worked*, which is the cruellest part — this is the kind of bug that
+passes your testing and fails in the field.
 
-So `&` and `*` are opposites. `&x` gets a location from a value. `*p` gets a value
-from a location.
+**This is the difference between Go and C++.** In Go, escape analysis notices you
+returned `&localValue`, quietly moves it to the heap, and the GC keeps it alive. Your
+code is correct. In C++, nobody is watching. The stack frame is gone, and the language
+assumes you knew that.
+
+> **The rule:** never return the address of a local. Never store a pointer to a local
+> anywhere that outlives the function. Once you've internalised *why* — the frame gets
+> reused — you won't need the rule.
 
 ---
 
-## Step 5 — Prove it goes both ways
+## Step 7 — Running out ⭐
+
+Back to the question from Step 3: what happens when frames keep going down?
 
 Add:
 
 ```cpp
-    *p = 99;
-    Serial.printf("x is now: %d\n", x);
+void eatStack(int depth) {
+    char buffer[256];          // 256 bytes gone, every single call
+    buffer[0] = (char)depth;
+
+    if (depth % 4 == 0) {
+        Serial.printf("depth %3d | free stack: %u\n",
+                      depth, uxTaskGetStackHighWaterMark(NULL));
+        Serial.flush();
+    }
+
+    eatStack(depth + 1);       // no exit condition. That's the point.
+}
 ```
 
-```
-x is now: 99
-```
+Add `monitor_filters = esp32_exception_decoder` to `platformio.ini` first — it turns
+the crash dump from hex into readable function names.
 
-We never wrote `x`. We wrote *through* `p`. But `p` held x's address, so we edited
-x's bytes. This is why you can pass a pointer into a function and have that function
-change your variable — the function knows *where* the variable lives, so it can go
-there and write.
+`uxTaskGetStackHighWaterMark(NULL)` = *the fewest free bytes this code has ever had.*
+It's your smoke alarm.
 
-That's the whole reason pointers exist. Everything else is detail.
-
----
-
-## Step 6 — A pointer is always the same size
-
-```cpp
-    Serial.printf("sizeof(int):    %d\n", sizeof(int));
-    Serial.printf("sizeof(int*):   %d\n", sizeof(int*));
-    Serial.printf("sizeof(char*):  %d\n", sizeof(char*));
-    Serial.printf("sizeof(double*): %d\n", sizeof(double*));
-```
+Your code runs inside a task with **8192 bytes** of stack. Each call eats 256.
+**Predict the depth at which it dies.** Then call `eatStack(0)` and watch.
 
 ```
-sizeof(int):     4
-sizeof(int*):    4
-sizeof(char*):   4
-sizeof(double*): 4
+depth   0 | free stack: 7100
+depth   4 | free stack: 6076
+depth   8 | free stack: 5052
+...
+Guru Meditation Error: Core 1 panic'ed (Unhandled debug exception)
+Debug exception reason: Stack canary watchpoint triggered (loopTask)
 ```
 
-A pointer to a 1-byte `char` and a pointer to an 8-byte `double` are both **4 bytes**.
-Because a pointer doesn't contain the thing — it contains a *slot number*, and slot
-numbers on a 32-bit chip are 4 bytes. Always. Every pointer, forever, on this chip.
+**"Stack canary."** The system put a known magic value just below your stack. When
+something overwrites it, the chip knows your stack overflowed and panics deliberately.
 
----
-
-## Step 7 — Neighbourhoods ⭐
-
-Now the payoff. Add **one variable outside** `setup()`, at the very top of the file,
-just under the `#include`:
-
-```cpp
-int g = 7;          // outside any function
-```
-
-And inside `setup()`:
-
-```cpp
-    const char* text = "hello";
-
-    Serial.printf("\n");
-    Serial.printf("local x:         %p\n", (void*)&x);
-    Serial.printf("global g:        %p\n", (void*)&g);
-    Serial.printf("the word hello:  %p\n", (void*)text);
-    Serial.printf("setup() itself:  %p\n", (void*)&setup);
-```
-
-**Predict first.** Will these four numbers be close together or far apart?
-
-```
-local x:         0x3ffb2210
-global g:        0x3ffc0018
-the word hello:  0x3f400f24     <- whoa
-setup() itself:  0x400d1234     <- whoa
-```
-
-Look at the **first three hex digits** of each:
-
-| | starts with | |
-|---|---|---|
-| local `x` | `0x3ffb...` | |
-| global `g` | `0x3ffc...` | close to x — same neighbourhood |
-| `"hello"` | `0x3f40...` | **different neighbourhood** |
-| the code of `setup` | `0x400d...` | **different again** |
-
-These aren't random. The ESP32 wires different address ranges to different physical
-memory. The address itself tells you what you're looking at:
-
-| Address range | What it is |
-|---|---|
-| `0x3F40_0000` – `0x3F7F_FFFF` | **FLASH** — read-only. Your constants and string literals. |
-| `0x3FF8_0000` – `0x3FFF_FFFF` | **RAM** — writable. Your variables. |
-| `0x400D_0000` – `0x40BF_FFFF` | **FLASH** — your compiled code. |
-
-So, from those four numbers alone, you now know:
-
-- `x` and `g` are in **RAM**. They're variables; you can change them; they cost you
-  RAM, which the chip has very little of (~320KB).
-- The characters `h-e-l-l-o` are in **FLASH**. They cost you **zero RAM**. You cannot
-  change them.
-- Your *program itself* is in **flash**, and it's just bytes at addresses like
-  everything else. `&setup` is the address of code.
-
-**Flash is megabytes. RAM is kilobytes.** That ratio is basically the entire job of
-embedded programming. Anything you can keep in flash instead of RAM is a win, and
-knowing *which* one something landed in is now just... reading a number.
+Without that canary, you'd have kept going — writing your locals over the top of
+whatever memory sits below, silently, and crashing minutes later somewhere unrelated.
+Which is precisely the kind of bug that makes people believe hardware is haunted.
 
 ---
 
 ## Checkpoint
 
-Your `main.cpp` is about 25 lines and you typed all of it.
-
-You should now be able to answer, without hedging:
-
-1. What does `&x` give you?
-2. What does `*p` give you?
-3. If `p` holds `0x3ffb2210`, what is `&p`?
-4. Why is `sizeof(char*)` not 1?
-5. I show you an address `0x3f401a08`. RAM or flash? How do you know?
-6. Why does `const char* s = "hi";` cost zero RAM for the characters?
-
-If any of those wobble, say which one and we'll dig in before moving on.
+1. Why did calling `level1()` twice give the same address for `marker`?
+2. What is the difference between scope and lifetime?
+3. `int* f() { int x = 5; return &x; }` — why is this broken, and why is it *worse*
+   that it sometimes appears to work?
+4. What does "the stack grows downward" actually mean, in terms of a number?
+5. Why is allocating a local variable essentially free?
+6. What is a stack canary protecting you from?
 
 ---
 
-**Part 2** is the stack: why `x`'s address was `0x3ffb2210` and not something else,
-what happens to those bytes when `setup()` ends, and the first way this can hurt you.
+**Part 3** is the heap: the memory you ask for by hand, that *doesn't* get taken back
+automatically — and what happens when you forget to give it back.

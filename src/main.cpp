@@ -1,41 +1,82 @@
 #include <Arduino.h>
-#include <esp_heap_caps.h>
 
-// x is a variable(integer) that holds the value 42
-int x = 42;
+void level1() {
+  int marker = 11;
+  Serial.printf("level1 marker: %p\n", (void *)&marker);
+}
+void level3() {
+  int marker = 33;
+  Serial.printf("level3 marker: %p\n", (void *)&marker);
+}
+void level2() {
+  int marker = 22;
+  Serial.printf("level2 marker: %p\n", (void *)&marker);
+  level3();
+}
 
-// P is a pointer (*p) that stores the address of x (&x)
-int *p = &x;
+// int* makeGhost() {
+//   int localValue = 12345;
+//   return &localValue;
+// }
 
-int g = 7;
+void somethingElse() {
+  int junk[8];
+  for (int i = 0; i < 8; i++)
+    junk[i] = 777;
+  Serial.printf("SomethingElse ran\n");
+}
+
+void eatStack(int depth) {
+  char buffer[256];
+  buffer[0] = (char)depth;
+
+  if (depth % 4 == 0) {
+    Serial.printf("depth %3d | free stack: %u\n", depth,
+                  uxTaskGetStackHighWaterMark(NULL));
+    Serial.flush();
+  }
+  eatStack(depth + 1);
+}
 
 void setup() {
   Serial.begin(115200);
   delay(2000);
 
-  // stored in flash (read-only memory)
-  const char *text = "hello";
+  int a = 1;
+  int b = 1;
+  int c = 1;
 
-  Serial.println("alive");
-  // We are printing the address of x
-  Serial.printf("address of x: %p\n", (void *)&x);
+  // Print the addresses of the variables
+  Serial.printf("&a: %p\n", (void *)&a);
+  Serial.printf("&b: %p\n", (void *)&b);
+  Serial.printf("&c: %p\n", (void *)&c);
 
-  Serial.printf("p holds:  %p\n", (void *)p);
-  Serial.printf("address of p: %p\n", (void *)&p);
-  Serial.printf("p points to value: %d\n", *p);
+  Serial.printf("about to call level1\n");
 
-  // We are changing the value of x using the pointer p
-  // STATEMENT.   The * is an OPERATION: "go to where p points, write 99"
-  *p = 99;
-  Serial.printf("x is now: %d\n", x);
+  level1();
+  level1();
+  level2();
 
-  Serial.printf("\n");
-  Serial.printf("local X: %p\n", (void *)&x);
-  Serial.printf("global g: %p\n", (void *)&g);
-  // We are printing the address of the string literal "hello"
-  // Address rangeWhat it is0x3F40_0000 – 0x3F7F_FFFFFLASH — read-only. Your constants and string literals.0x3FF8_0000 – 0x3FFF_FFFFRAM — writable. Your variables.0x400D_0000 – 0x40BF_FFFFFLASH — your compiled code.
-  Serial.printf("the word hello: %p\n", (void *)text);
-  Serial.printf("setup() itself: %p\n", (void *)setup);
+  {
+    int inner = 5;
+    Serial.printf("inner:  %p\n", (void *)&inner);
+  } // <-- 'inner' is destroyed HERE. Exactly here. At this brace.
+
+  {
+    int other = 6;
+    Serial.printf("other:  %p\n", (void *)&other);
+  }
+
+  // int* ghost = makeGhost();
+  // Serial.printf("ghost points to:  %p\n", (void *)ghost);
+  // Serial.printf("read it now: %d\n", *ghost); // <-- This is undefined
+  // behavior. The local variable in makeGhost() is destroyed when the function
+  // returns, so dereferencing the pointer is invalid.
+
+  somethingElse();
+  // Serial.printf("read it again: %d\n", *ghost);
+
+  eatStack(0);
 }
 
 void loop() {}
