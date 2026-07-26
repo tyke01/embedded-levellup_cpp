@@ -559,3 +559,506 @@ Our first constructor always sets `head` and `tail` to zero.
 But what if we wanted to create a ring buffer with a **name**, or a motor with a **default speed**, or an LED that already knows which **GPIO pin** it controls?
 
 That leads to **parameterized constructors**, where we can pass information to an object at the moment it's created. That's the next natural step, and it's where embedded libraries start to become really elegant.
+
+
+Perfect. And this lesson is where C++ starts feeling *really* useful for embedded systems.
+
+Up until now, our constructors have always done the same thing:
+
+```cpp
+Motor()
+{
+    speed = 0;
+}
+```
+
+But that's not how real hardware works.
+
+A motor driver needs to know **which pin** it controls.
+
+An OLED display needs to know **which I²C bus** it's on.
+
+A UART needs to know **which baud rate** to use.
+
+A servo needs to know **which PWM channel** it's attached to.
+
+So today's question is:
+
+> **How do we give an object information when it is born?**
+
+---
+
+# Lesson 8 - Parameterized Constructors
+
+---
+
+# 🎯 Objective
+
+By the end of this lesson you'll understand:
+
+* Why default constructors aren't always enough.
+* How to pass values into a constructor.
+* Why almost every embedded library uses parameterized constructors.
+* How object creation differs from object configuration.
+
+---
+
+# 🔧 Engineering Problem
+
+Let's build a simple motor.
+
+```cpp
+struct Motor
+{
+    int speed;
+    int pin;
+
+    Motor()
+    {
+        speed = 0;
+        pin = ???;
+    }
+};
+```
+
+Question:
+
+**What should `pin` be?**
+
+18?
+
+19?
+
+25?
+
+26?
+
+The constructor has no idea.
+
+---
+
+Suppose we create two motors.
+
+```cpp
+Motor leftMotor;
+Motor rightMotor;
+```
+
+The left motor is connected to GPIO 18.
+
+The right motor is connected to GPIO 19.
+
+How can one constructor magically know which pin belongs to which object?
+
+It can't.
+
+---
+
+## The old solution
+
+We manually configure everything.
+
+```cpp
+Motor leftMotor;
+Motor rightMotor;
+
+void setup()
+{
+    leftMotor.pin = 18;
+    rightMotor.pin = 19;
+
+    leftMotor.speed = 0;
+    rightMotor.speed = 0;
+}
+```
+
+Sound familiar?
+
+It's exactly the same problem constructors solved in the previous lesson.
+
+---
+
+# 💡 Discover
+
+Imagine if we could create the object like this:
+
+```cpp
+Motor leftMotor(18);
+Motor rightMotor(19);
+```
+
+Now each object knows its own pin **immediately**.
+
+No extra setup.
+
+No forgetting.
+
+---
+
+# Building It
+
+How could we write a constructor that accepts a number?
+
+Maybe like a function?
+
+```cpp
+Motor(int gpio)
+{
+}
+```
+
+That should look familiar.
+
+Functions can receive parameters.
+
+Why not constructors?
+
+---
+
+## Implementation
+
+```cpp
+struct Motor
+{
+    int speed;
+    int pin;
+
+    Motor(int gpio)
+    {
+        speed = 0;
+        pin = gpio;
+    }
+};
+```
+
+Notice:
+
+The constructor now has a parameter.
+
+```cpp
+Motor(int gpio)
+```
+
+When we create the object:
+
+```cpp
+Motor leftMotor(18);
+```
+
+The compiler conceptually does:
+
+```text
+Allocate memory
+
+↓
+
+Call constructor
+
+gpio = 18
+
+↓
+
+speed = 0
+pin = 18
+
+↓
+
+Object ready
+```
+
+---
+
+# 🧠 Mental Model
+
+Think of the constructor like filling in a registration form.
+
+Every new motor gets the same questions:
+
+```
+What's your GPIO pin?
+```
+
+The answers are different.
+
+```
+Left Motor → 18
+
+Right Motor → 19
+```
+
+The constructor stores those answers inside each object.
+
+---
+
+# 🧪 Experiment
+
+Create this.
+
+```cpp
+#include <Arduino.h>
+
+struct Motor
+{
+    int speed;
+    int pin;
+
+    Motor(int gpio)
+    {
+        speed = 0;
+        pin = gpio;
+    }
+};
+
+Motor leftMotor(18);
+Motor rightMotor(19);
+
+void setup()
+{
+    Serial.begin(115200);
+
+    Serial.printf("Left Pin : %d\n", leftMotor.pin);
+    Serial.printf("Right Pin: %d\n", rightMotor.pin);
+}
+
+void loop()
+{
+}
+```
+
+---
+
+## Before running...
+
+Predict:
+
+```
+leftMotor.pin
+
+rightMotor.pin
+
+leftMotor.speed
+
+rightMotor.speed
+```
+
+---
+
+# 🧠 Memory View
+
+```
+leftMotor
+
++----------------+
+| speed = 0      |
+| pin = 18       |
++----------------+
+
+
+rightMotor
+
++----------------+
+| speed = 0      |
+| pin = 19       |
++----------------+
+```
+
+Notice that **the constructor code is still shared**.
+
+The only thing that changes is the value passed into it.
+
+---
+
+# Let's look behind the curtain
+
+When you write
+
+```cpp
+Motor leftMotor(18);
+```
+
+The compiler behaves *conceptually* like this:
+
+```
+Allocate leftMotor
+
+↓
+
+Call constructor
+
+this = &leftMotor
+
+gpio = 18
+```
+
+Then inside the constructor:
+
+```cpp
+pin = gpio;
+```
+
+becomes
+
+```cpp
+this->pin = gpio;
+```
+
+Now create
+
+```cpp
+Motor rightMotor(19);
+```
+
+Exactly the same constructor runs.
+
+The only differences are:
+
+```
+this = &rightMotor
+
+gpio = 19
+```
+
+Everything else is identical.
+
+---
+
+# 🌍 Real World Connection
+
+Think about libraries you've already seen.
+
+For example, an LED driver might look like:
+
+```cpp
+Led statusLed(2);
+```
+
+A servo might look like:
+
+```cpp
+Servo steering(15);
+```
+
+A motor driver:
+
+```cpp
+Motor leftMotor(18);
+```
+
+They all follow the same pattern:
+
+> **Tell the object everything it needs to know at the moment it is created.**
+
+That makes it much harder to misuse.
+
+---
+
+# 🎯 Challenge
+
+Without running the code, answer these:
+
+```cpp
+Motor frontLeft(4);
+Motor frontRight(5);
+Motor rearLeft(18);
+Motor rearRight(19);
+```
+
+1. How many `pin` variables exist?
+2. How many constructor functions exist?
+3. How many times is the constructor executed?
+4. During the creation of `rearLeft`, what are:
+
+   * `this`
+   * `gpio`
+
+---
+
+# ⭐ Bonus Challenge
+
+Extend `Motor` so it also stores a **name**.
+
+For example:
+
+```cpp
+Motor leftMotor("Left", 18);
+Motor rightMotor("Right", 19);
+```
+
+Think about what the constructor would look like before you try to code it.
+
+(Hint: constructors can take **multiple parameters**, just like functions.)
+
+---
+
+# ⚠ Common Beginner Mistakes
+
+### Mistake 1
+
+Thinking this calls the constructor later:
+
+```cpp
+leftMotor.Motor(18);
+```
+
+It doesn't.
+
+Constructors only run **once**, when the object is created.
+
+---
+
+### Mistake 2
+
+Trying to create an object like this:
+
+```cpp
+Motor motor;
+```
+
+When you've only defined:
+
+```cpp
+Motor(int gpio);
+```
+
+Ask yourself: if the constructor requires a GPIO pin, what value should the compiler invent? It can't, so this won't compile.
+
+---
+
+# ✅ Key Takeaways
+
+* Constructors can accept parameters, just like functions.
+* Parameterized constructors let each object start with different data.
+* The constructor still exists only once in program memory.
+* Each object gets its own member variables.
+* `this` points to the object being created, while the constructor parameters carry the values you supplied.
+
+---
+
+# 🚀 Preview
+
+After this lesson, you're going to hit a practical issue.
+
+Imagine you have this:
+
+```cpp
+Motor leftMotor(18);
+```
+
+Now you write a function:
+
+```cpp
+void testMotor(Motor motor)
+{
+    ...
+}
+```
+
+What actually happens when you pass `leftMotor` into that function?
+
+Does C++ create a new `Motor`?
+
+Does it copy all the data?
+
+Or can we avoid copying altogether?
+
+That naturally leads us to one of the most important features in modern C++ for embedded systems: **references (`&`)**. Once you understand references, you'll know when data is copied, when it isn't, and why passing large objects by reference is such a common pattern in embedded libraries.

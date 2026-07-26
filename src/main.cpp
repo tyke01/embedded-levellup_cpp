@@ -1,40 +1,33 @@
 #include <Arduino.h>
 
-struct RingBuffer {
-  uint8_t data[8];
-  uint8_t head;
-  uint8_t tail;
+struct Motor {
+  int speed;
+  int pin;
+  String name;
 
-  // Constructor
-  RingBuffer() {
-    head = 0;
-    tail = 0;
+  // Motor(int gpio, String motorName) {
+  //   speed = 0;
+  //   pin = gpio;
+  //   name = motorName;
+  // }
+  // 👆🏻This can also be done like this👇🏻
+  Motor(int gpio, String motorName) : speed(0), pin(gpio), name(motorName) {}
+
+  Motor() {
+    speed = 0;
+    pin = -1;
+    name = "Test Motor";
   }
 };
 
-struct RobotSoftware {
-  int speed;
-  float temp;
-  bool enabled;
-
-  RobotSoftware() {
-    speed = 0;
-    temp = 0.0;
-    enabled = false;
-  };
-};
-
-RingBuffer rxBuf;
-RobotSoftware robot;
+Motor LeftMotor(5, "Left Motor");
+Motor RightMotor(6, "Right Motor");
+Motor TestMotor;
 
 void setup() {
   Serial.begin(115200);
-  Serial.printf("head = %d\n", rxBuf.head);
-  Serial.printf("tail = %d\n", rxBuf.tail);
-
-  Serial.printf("speed = %d\n", robot.speed);
-  Serial.printf("temp = %f\n", robot.temp);
-  Serial.printf("enabled = %s\n", robot.enabled ? "true" : "false");
+  Serial.printf("Left Motor Pin: %d\n", LeftMotor.pin);
+  Serial.printf("Right Motor Pin: %d\n", RightMotor.pin);
 }
 
 void loop() {}
