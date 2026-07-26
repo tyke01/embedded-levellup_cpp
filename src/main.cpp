@@ -1,52 +1,40 @@
 #include <Arduino.h>
 
-struct Motor {
-  bool enabled;
+struct RingBuffer {
+  uint8_t data[8];
+  uint8_t head;
+  uint8_t tail;
+
+  // Constructor
+  RingBuffer() {
+    head = 0;
+    tail = 0;
+  }
+};
+
+struct RobotSoftware {
   int speed;
-};
-
-struct Example {
-  bool flag;
-  int number;
-};
-
-struct Bad {
-  bool a;
-  int x;
-  bool b;
-};
-
-struct Good {
-  int x;
-  bool a;
-  bool b;
-};
-struct robot1 {
-  int speed;
-  float temperature;
+  float temp;
   bool enabled;
-};
-struct robot2 {
-  bool enabled;
-  int speed;
-  float temperature;
+
+  RobotSoftware() {
+    speed = 0;
+    temp = 0.0;
+    enabled = false;
+  };
 };
 
-
-Motor leftMotor;
+RingBuffer rxBuf;
+RobotSoftware robot;
 
 void setup() {
   Serial.begin(115200);
-  Serial.printf("sizeof int %d\n", sizeof(int));
-  Serial.printf("sizeof bool %d\n", sizeof(bool));
-  Serial.printf("sizeof Motor %d\n", sizeof(Motor));
+  Serial.printf("head = %d\n", rxBuf.head);
+  Serial.printf("tail = %d\n", rxBuf.tail);
 
-  Serial.printf("sizeof Example %d\n", sizeof(Example));
-  Serial.printf("sizeof Bad %d\n", sizeof(Bad));
-  Serial.printf("sizeof Good %d\n", sizeof(Good));
-
-  Serial.printf("sizeof robot1 %d\n", sizeof(robot1));
-  Serial.printf("sizeof robot2 %d\n", sizeof(robot2));
+  Serial.printf("speed = %d\n", robot.speed);
+  Serial.printf("temp = %f\n", robot.temp);
+  Serial.printf("enabled = %s\n", robot.enabled ? "true" : "false");
 }
 
 void loop() {}

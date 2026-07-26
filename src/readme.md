@@ -1,476 +1,561 @@
-# Memory, Part 5 — The ring buffer
 
-You still type every line.
-
-**One idea in this document:**
-
-> A ring buffer turns a **fixed array** into an endless stream, by moving two
-> **indices** instead of moving data. Nothing is ever allocated, nothing is ever
-> copied along, and it cannot fail in any of the ways Parts 2–4 taught you to fear.
-
-This is the first thing you'll build that has a *contract* — rules it promises to obey.
-Which is exactly what makes it testable.
+# Lesson 7 - Constructors
 
 ---
 
-## Step 0 — Why not just an array?
+# 🎯 Objective
 
-Say you're buffering bytes arriving from a UART. Obvious first attempt:
+By the end of this lesson you will understand:
+
+* What a constructor is.
+* Why constructors exist.
+* When they are automatically called.
+* How they initialize an object.
+* Why embedded libraries use constructors everywhere.
+
+---
+
+# 🔧 Engineering Problem
+
+Let's go back to our ring buffer.
 
 ```cpp
-uint8_t buf[256];
-int count = 0;
+struct RingBuffer
+{
+    uint8_t data[8];
+    uint8_t head;
+    uint8_t tail;
+};
 
-void push(uint8_t b) { buf[count++] = b; }
-
-uint8_t pop() {
-    uint8_t b = buf[0];
-    for (int i = 0; i < count - 1; i++) buf[i] = buf[i + 1];   // shift everything down
-    count--;
-    return b;
-}
+RingBuffer rxBuf;
 ```
 
-Two problems, and the second is fatal:
+Question:
 
-1. **`pop()` is O(n).** Every read shifts up to 255 bytes. At 115200 baud that's ~11,000
-   bytes/sec × 255 moves. You're burning the CPU to move data that never needed moving.
-2. **`push` runs off the end.** After 256 pushes, `count` is 256 and `buf[256]` is out of
-   bounds — Part 4, Step 5. Silent corruption of whatever sits next in RAM.
+**When `rxBuf` is created...**
 
-The insight: **the data doesn't need to move. The positions do.**
+What are
+
+```cpp
+head
+```
+
+and
+
+```cpp
+tail
+```
+
+?
 
 ---
 
-## Step 1 — Two indices
+## Think first.
+
+Don't answer from experience.
+
+Imagine you're the compiler.
+
+Memory is allocated.
+
+```text
++----------------------+
+| data                 |
+|                      |
+| head                 |
+| tail                 |
++----------------------+
+```
+
+Who put zeros there?
+
+---
+
+## Let's experiment
+
+Create this program.
 
 ```cpp
 #include <Arduino.h>
 
-#define BUF_SIZE 8              // deliberately tiny, so we can watch it wrap
+struct RingBuffer
+{
+    uint8_t data[8];
+    uint8_t head;
+    uint8_t tail;
+};
 
-uint8_t buffer[BUF_SIZE];
-uint8_t head = 0;               // where the NEXT write goes
-uint8_t tail = 0;               // where the NEXT read comes from
+RingBuffer rx;
 
-void dump(const char* label) {
-    Serial.printf("%-12s head=%u tail=%u | ", label, head, tail);
-    for (int i = 0; i < BUF_SIZE; i++) Serial.printf("%3u ", buffer[i]);
-    Serial.printf("\n");
-}
-
-void setup() {
+void setup()
+{
     Serial.begin(115200);
-    delay(2000);
 
-    dump("empty");
+    Serial.printf("head = %d\n", rx.head);
+    Serial.printf("tail = %d\n", rx.tail);
 }
 
-void loop() {}
+void loop()
+{
+}
 ```
 
-Two names to keep straight for the rest of this document:
+### Prediction
 
-| | |
-|---|---|
-| **head** | the write cursor. Producer moves it. |
-| **tail** | the read cursor. Consumer moves it. |
+Before running...
 
-They chase each other around the array. That's the whole design.
+Write down what you think happens.
+
+Do **not** rely on luck.
 
 ---
 
-## Step 2 — Naive push and pop
+# 🤔 Why this is a problem
+
+Suppose the values happen to be
+
+```text
+head = 146
+
+tail = 88
+```
+
+Would your ring buffer work?
+
+No.
+
+The very first
 
 ```cpp
-void push(uint8_t value) {
-    buffer[head] = value;
-    head++;
-}
-
-uint8_t pop() {
-    uint8_t value = buffer[tail];
-    tail++;
-    return value;
-}
+push()
 ```
 
-In `setup()`:
+would do
 
 ```cpp
-    push(10); dump("push 10");
-    push(20); dump("push 20");
-    push(30); dump("push 30");
-
-    Serial.printf("popped: %u\n", pop()); dump("after pop");
-    Serial.printf("popped: %u\n", pop()); dump("after pop");
+data[146] = value;
 ```
 
-```
-empty        head=0 tail=0 |   0   0   0   0   0   0   0   0
-push 10      head=1 tail=0 |  10   0   0   0   0   0   0   0
-push 20      head=2 tail=0 |  10  20   0   0   0   0   0   0
-push 30      head=3 tail=0 |  10  20  30   0   0   0   0   0
-popped: 10
-after pop    head=3 tail=1 |  10  20  30   0   0   0   0   0
-popped: 20
-after pop    head=3 tail=2 |  10  20  30   0   0   0   0   0
-```
-
-Look at the array on the right: **the 10 and 20 are still sitting there.** We popped
-them and didn't erase anything — we just moved `tail` past them. Same as `free()` in
-Part 3: "consumed" means *the bookkeeping says so*, not that the bytes changed.
-
-`pop()` is now O(1). No shifting. That's the first problem solved.
+Disaster.
 
 ---
 
-## Step 3 — Watch it run off the end ⭐
+So what do we normally do?
 
-Push nine values into an eight-slot array:
+We manually initialise everything.
 
 ```cpp
-    for (int i = 1; i <= 9; i++) {
-        push(i * 10);
-        dump("push");
-    }
+RingBuffer rx;
+
+void setup()
+{
+    rx.head = 0;
+    rx.tail = 0;
+}
 ```
 
-**Predict:** what happens on the ninth push?
+Works.
 
+Now create another.
+
+```cpp
+RingBuffer tx;
+
+void setup()
+{
+    rx.head = 0;
+    rx.tail = 0;
+
+    tx.head = 0;
+    tx.tail = 0;
+}
 ```
-push         head=1 tail=0 |  10   0   0   0   0   0   0   0
+
+Now ten buffers.
+
+```cpp
+imu.head = 0;
+imu.tail = 0;
+
+gps.head = 0;
+gps.tail = 0;
+
+can.head = 0;
+can.tail = 0;
+
 ...
-push         head=8 tail=0 |  10  20  30  40  50  60  70  80
-push         head=9 tail=0 |  10  20  30  40  50  60  70  80      <- ???
 ```
 
-The ninth push wrote to `buffer[8]`. Your array has indices 0–7. **You just corrupted
-whatever variable lives next to `buffer` in RAM** — quite possibly `head` and `tail`
-themselves.
+Notice what's happening?
 
-No crash. No warning. Exactly Part 4, Step 5.
+We're repeating ourselves.
+
+Even worse...
+
+What if we forget one?
 
 ---
 
-## Step 4 — Wrapping
+# 💡 Imagine buying a car
 
-The fix is one operator. When the index reaches the end, send it back to zero:
+Suppose every time you bought a car you had to remember to do this:
 
-```cpp
-void push(uint8_t value) {
-    buffer[head] = value;
-    head = (head + 1) % BUF_SIZE;      // <-- wrap
-}
+```text
+Install engine
 
-uint8_t pop() {
-    uint8_t value = buffer[tail];
-    tail = (tail + 1) % BUF_SIZE;      // <-- wrap
-    return value;
-}
+Install steering wheel
+
+Install seats
+
+Install brakes
 ```
 
-Re-run the nine pushes:
+That would be terrible.
 
-```
-push         head=1 tail=0 |  10   0   0   0   0   0   0   0
-...
-push         head=7 tail=0 |  10  20  30  40  50  60  70   0
-push         head=0 tail=0 |  10  20  30  40  50  60  70  80     <- head wrapped to 0
-push         head=1 tail=0 |  90  20  30  40  50  60  70  80     <- 90 landed in slot 0
-```
+Instead...
 
-There it is. `head` came back around and the 90 overwrote the 10.
+The factory does it **before you receive the car.**
 
-**That's the "ring".** The array is still linear in memory — the addresses from Part 4
-haven't changed — but the *indices* travel in a circle. The circle exists only in the
-arithmetic.
+You simply get in and drive.
 
-But look at the last line and you'll see the real problem.
+Wouldn't it be nice if a `RingBuffer` could do the same?
 
 ---
 
-## Step 5 — The ambiguity ⭐⭐⭐
+# 🏗 Discover
 
-```
-head=0 tail=0    <- after 8 pushes: the buffer is FULL
-head=0 tail=0    <- at startup:     the buffer is EMPTY
-```
+Imagine we could somehow tell the struct:
 
-**Identical state. Opposite meanings.**
+> "Whenever someone creates one of you...
 
-Verify it:
+> automatically set
 
 ```cpp
-    // reset
-    head = 0; tail = 0;
-    dump("start");
-
-    for (int i = 1; i <= 8; i++) push(i * 10);
-    dump("8 pushes");
+head = 0;
+tail = 0;
 ```
 
-```
-start        head=0 tail=0 |   0   0   0   0   0   0   0   0
-8 pushes     head=0 tail=0 |  10  20  30  40  50  60  70  80
-```
+before anyone uses it."
 
-Two indices, `BUF_SIZE` slots, and **`BUF_SIZE + 1` possible fill levels** (0 through 8).
-You cannot encode 9 states in 8 positions. That's not a bug in your code — it's
-arithmetic. It's why every ring buffer implementation has to make a choice here.
-
-Two standard answers:
-
-| | |
-|---|---|
-| **Keep a count** | Add `uint8_t count`. Unambiguous, uses all slots. But now three variables must stay in sync — which becomes a genuine hazard once an ISR and a task are both touching it. |
-| **Sacrifice one slot** | Declare `head == tail` to mean *empty*, and never let `head` catch up to `tail`. Capacity becomes `BUF_SIZE - 1`. Only two variables, and each is written by exactly one side. |
-
-We'll sacrifice a slot. You give up one byte and get a property that matters enormously
-later: **`head` is written only by the producer, `tail` only by the consumer.** That's
-what makes this safe to share between an ISR and a task without a mutex — and it's why
-this exact structure sits underneath `Serial`.
+That's exactly the problem constructors solve.
 
 ---
 
-## Step 6 — The real implementation
+# ✨ The Constructor
+
+Here's one.
 
 ```cpp
-bool isEmpty() {
-    return head == tail;
-}
+struct RingBuffer
+{
+    uint8_t data[8];
+    uint8_t head;
+    uint8_t tail;
 
-bool isFull() {
-    return ((head + 1) % BUF_SIZE) == tail;    // full = one step behind tail
-}
-
-bool push(uint8_t value) {
-    if (isFull()) return false;                // refuse. Don't corrupt.
-    buffer[head] = value;
-    head = (head + 1) % BUF_SIZE;
-    return true;
-}
-
-bool pop(uint8_t* out) {
-    if (isEmpty()) return false;
-    *out = buffer[tail];                       // write through the pointer — Part 1, Step 5
-    tail = (tail + 1) % BUF_SIZE;
-    return true;
-}
-
-uint8_t available() {
-    return (head - tail + BUF_SIZE) % BUF_SIZE;
-}
-```
-
-Four things worth noticing:
-
-**`push` returns `bool`.** Full is not an error, it's a *fact*, and the caller decides
-what to do about it. This is the contract: *push never writes out of bounds, and tells
-you if it didn't write.*
-
-**`pop` takes `uint8_t* out`.** Why not just return the byte? Because every possible
-`uint8_t` value is valid data — there's no spare value to mean "nothing". So the return
-channel carries success, and the pointer carries the data. You'll see this pattern
-everywhere in C.
-
-**`available()` adds `BUF_SIZE` before the modulo.** Because `head - tail` can go
-negative when head has wrapped and tail hasn't. Adding `BUF_SIZE` first keeps it
-positive. Test it: push 6, pop 4, push 3, and check `available()` is 5.
-
-**Nothing here can fail.** No `malloc`, so no leak (Part 3, Step 4), no fragmentation
-(Step 6), no null return to check. The buffer exists from boot to power-off. This is the
-payoff for everything in Part 3.
-
----
-
-## Step 7 — Prove the wrap
-
-```cpp
-    head = 0; tail = 0;
-
-    Serial.printf("full? %d  empty? %d  available=%u\n", isFull(), isEmpty(), available());
-
-    for (int i = 1; i <= 10; i++) {
-        bool ok = push(i * 10);
-        Serial.printf("push %3d -> %s | available=%u\n", i * 10, ok ? "ok" : "FULL", available());
+    RingBuffer()
+    {
+        head = 0;
+        tail = 0;
     }
-```
-
-**Predict:** eight slots. How many pushes succeed?
-
-```
-push  10 -> ok | available=1
-...
-push  70 -> ok | available=7
-push  80 -> FULL | available=7
-push  90 -> FULL | available=7
-push 100 -> FULL | available=7
-```
-
-**Seven.** Not eight — that's the sacrificed slot from Step 5, and it's the correct
-behaviour, not a bug. Now drain it and watch the indices lap each other:
-
-```cpp
-    uint8_t v;
-    while (pop(&v)) {
-        Serial.printf("popped %3u | head=%u tail=%u available=%u\n", v, head, tail, available());
-    }
-
-    Serial.printf("empty pop -> %d\n", pop(&v));   // 0. Refused, didn't crash.
-```
-
-Then push and pop alternately, forever, and watch `head` and `tail` chase each other
-around the ring indefinitely. Nothing accumulates. Nothing grows. It will run for a
-decade.
-
----
-
-## Step 8 — Bundle it into a struct
-
-Right now `buffer`, `head`, and `tail` are globals — so you can only ever have **one**.
-Group them:
-
-```cpp
-struct RingBuffer {
-    uint8_t data[BUF_SIZE];
-    uint8_t head = 0;
-    uint8_t tail = 0;
-
-    bool isEmpty() const { return head == tail; }
-    bool isFull()  const { return ((head + 1) % BUF_SIZE) == tail; }
-
-    bool push(uint8_t value) {
-        if (isFull()) return false;
-        data[head] = value;
-        head = (head + 1) % BUF_SIZE;
-        return true;
-    }
-
-    bool pop(uint8_t* out) {
-        if (isEmpty()) return false;
-        *out = data[tail];
-        tail = (tail + 1) % BUF_SIZE;
-        return true;
-    }
-
-    uint8_t available() const { return (head - tail + BUF_SIZE) % BUF_SIZE; }
 };
 ```
 
-Now:
+Notice something.
+
+There is
+
+* no return type
+
+Not even
 
 ```cpp
-    RingBuffer rxBuf;
-    RingBuffer txBuf;
-
-    rxBuf.push(42);
-    Serial.printf("rx available: %u, tx available: %u\n",
-                  rxBuf.available(), txBuf.available());
+void
 ```
 
-```
-rx available: 1, tx available: 0
-```
+Also...
 
-Two independent buffers. Same code.
-
-Check the size, and think about where it lives:
+Its name is exactly the same as the struct.
 
 ```cpp
-    Serial.printf("sizeof(RingBuffer): %u\n", sizeof(RingBuffer));
+RingBuffer()
 ```
 
-10 bytes — 8 of data, 2 of indices. And `rxBuf` is a **local variable**, so it's on the
-stack (Part 2). Declare it global and it's in `.bss`. Either way: **allocated once, at a
-known moment, with a known size.** You know exactly what this costs. Try saying that
-about a `String`.
-
-`const` on `isEmpty`, `isFull`, `available` means *"this method doesn't modify the
-object."* The compiler enforces it. It's free documentation that can't go stale.
+That is the rule.
 
 ---
 
-## Step 9 — Overflow is a design decision
+# 🤔 What happens now?
 
-`push` currently **refuses** when full. That's one of two valid policies:
+Suppose we write
 
 ```cpp
-    bool pushOverwrite(uint8_t value) {
-        if (isFull()) {
-            uint8_t discard;
-            pop(&discard);          // drop the OLDEST byte to make room
-        }
-        return push(value);
+RingBuffer rx;
+```
+
+Question.
+
+Do we call
+
+```cpp
+rx.RingBuffer();
+```
+
+?
+
+No.
+
+We never call it ourselves.
+
+The compiler does.
+
+Conceptually it behaves like this:
+
+```text
+Allocate memory
+
+↓
+
+Call constructor
+
+↓
+
+Object is ready
+```
+
+---
+
+# 🧠 Mental Model
+
+Think of a constructor as
+
+> **the birth of an object.**
+
+Before
+
+```cpp
+RingBuffer rx;
+```
+
+there is no object.
+
+After that line
+
+```text
+Memory allocated
+
+↓
+
+Constructor runs
+
+↓
+
+Object is alive
+```
+
+Every object is born exactly once.
+
+And every birth calls the constructor.
+
+---
+
+# 🧪 Experiment
+
+```cpp
+struct RingBuffer
+{
+    uint8_t head;
+    uint8_t tail;
+
+    RingBuffer()
+    {
+        Serial.println("Constructor called!");
+
+        head = 0;
+        tail = 0;
     }
+};
+
+RingBuffer rx;
+RingBuffer tx;
+RingBuffer gps;
+
+void setup()
+{
+    Serial.begin(115200);
+}
 ```
 
-| Policy | Loses | Right for |
-|---|---|---|
-| **Refuse** (current) | the newest data | commands, packets — where dropping a byte corrupts a message |
-| **Overwrite oldest** | the oldest data | sensor telemetry, logs — where the latest reading is what matters |
+Don't run it yet.
 
-There is no default. Your drone's IMU stream wants overwrite; its command channel wants
-refuse. Pick deliberately, and write down which one you picked — because this is exactly
-the kind of thing a test should pin down.
+### Prediction
 
----
+How many times will
 
-## Step 10 — What you just built
+```text
+Constructor called!
+```
 
-This structure is under almost everything you use:
-
-- `Serial` — a UART ISR pushes each arriving byte; your `Serial.read()` pops.
-- FreeRTOS queues — the same idea, plus blocking and locking (Part 3 of the plan).
-- Audio and DMA buffers, keyboard scan codes, log ring buffers.
-
-And it's the reason `Serial.available()` exists at all — it's this `available()`,
-reporting the gap between two indices.
+be printed?
 
 ---
 
-## Bonus — the power-of-two trick, and an honest caveat
+# 🧠 Memory View
 
-You'll see this everywhere in embedded code:
+Suppose we write
 
 ```cpp
-    head = (head + 1) & (BUF_SIZE - 1);      // instead of % BUF_SIZE
+RingBuffer rx;
 ```
 
-When `BUF_SIZE` is a power of two, `x % 256` and `x & 255` give identical results for
-unsigned values. The masking version is a single CPU instruction; division is many.
+Conceptually
 
-**The caveat, given our track record in this series:** with `BUF_SIZE` a compile-time
-constant power of two, GCC *already* performs this substitution for you. Write `%`,
-inspect the disassembly, and you'll find an `AND`. So the folklore that you *must* hand-
-write the mask is, for this case, out of date — the same lesson as your vanishing
-`malloc`, from the other direction: **stop guessing what the compiler emits and go look.**
+```text
+Step 1
 
+Allocate memory
+
++----------------+
+| head           |
+| tail           |
++----------------+
+
+Step 2
+
+Call constructor
+
+head = 0
+tail = 0
+
+Step 3
+
+Object ready
 ```
-pio run -t nm       # or: xtensa-esp32-elf-objdump -d .pio/build/esp32dev/firmware.elf
-```
-
-It still matters when the size is a runtime variable, and it's still a good habit —
-but now you know *why*, rather than because someone told you.
-
-The one thing that genuinely matters: **make your buffer size a power of two anyway.**
-It costs nothing and keeps the option open.
 
 ---
 
-## Checkpoint
+# ⚠ Common Beginner Mistakes
 
-1. Why is `pop()` O(1) here but O(n) in the naive array version?
-2. What does `head == tail` mean — and why is that a problem?
-3. Why does a 8-slot buffer only hold 7 bytes?
-4. Why does `pop` take `uint8_t*` instead of returning the byte?
-5. Why can this buffer never fragment the heap?
-6. `head` is 2, `tail` is 6, `BUF_SIZE` is 8. What is `available()`?
-7. Which overflow policy would you pick for GPS telemetry? For a Modbus command frame?
-8. Why does it matter that `head` is only ever written by the producer?
+### Mistake 1
+
+Thinking the constructor is a normal function.
+
+It isn't.
+
+You never call it directly.
 
 ---
 
-**Next:** you'll pull this out of `main.cpp` into a real PlatformIO library, and write
-tests that run on your laptop in milliseconds — no board required. That's where your
-list of promises turns into code that checks them.
+### Mistake 2
+
+Giving it a return type.
+
+Wrong
+
+```cpp
+void RingBuffer()
+{
+}
+```
+
+Correct
+
+```cpp
+RingBuffer()
+{
+}
+```
+
+---
+
+### Mistake 3
+
+Thinking constructors live inside the object.
+
+Remember yesterday?
+
+There is still only **one copy** of the constructor code.
+
+It also receives the hidden
+
+```cpp
+this
+```
+
+pointer.
+
+Inside
+
+```cpp
+RingBuffer()
+{
+    head = 0;
+}
+```
+
+the compiler actually sees something like
+
+```cpp
+this->head = 0;
+```
+
+Exactly like `push()`.
+
+---
+
+# 🌍 Real World Connection
+
+Almost every embedded library you've used relies on constructors.
+
+For example, when you write something like:
+
+```cpp
+SomeSensor sensor;
+```
+
+or
+
+```cpp
+SomeDisplay display;
+```
+
+the constructor is often setting up the object's internal state so it's safe to use later. It may initialise counters, configure default settings, or remember which pins or peripherals belong to that instance. The actual hardware setup is often done later with a `begin()` function, but the object itself starts life in a valid state because of its constructor.
+
+---
+
+# 🎯 Challenge
+
+Before our next lesson, I want you to answer these questions **without running the code**.
+
+```cpp
+RingBuffer rx;
+RingBuffer tx;
+RingBuffer imu;
+```
+
+1. How many `head` variables exist?
+
+2. How many constructors exist in Flash?
+
+3. How many times will the constructor execute?
+
+4. During the creation of `tx`, what does `this` point to?
+
+---
+
+# ✅ Key Takeaways
+
+* A constructor solves the problem of object initialization.
+* A constructor has the same name as the struct/class and **no return type**.
+* The compiler calls the constructor automatically when an object is created.
+* Each object has its own data, but all objects share the same constructor code.
+* Constructors also receive the hidden `this` pointer.
+
+---
+
+# 🚀 Preview
+
+Our first constructor always sets `head` and `tail` to zero.
+
+But what if we wanted to create a ring buffer with a **name**, or a motor with a **default speed**, or an LED that already knows which **GPIO pin** it controls?
+
+That leads to **parameterized constructors**, where we can pass information to an object at the moment it's created. That's the next natural step, and it's where embedded libraries start to become really elegant.
