@@ -1,51 +1,52 @@
 #include <Arduino.h>
 
-const uint8_t BUF_SIZE = 8;
-
-struct RingBuffer {
-  uint8_t data[BUF_SIZE];
-  uint8_t head;
-  uint8_t tail;
-
-  bool isEmpty() const { return head == tail; }
-  bool isFull() const { return ((head + 1) % BUF_SIZE) == tail; }
-
-  bool push(uint8_t value) {
-    if (isFull())
-      return false; // refuse. Don't corrupt.
-    data[head] = value;
-    head = (head + 1) % BUF_SIZE;
-    return true;
-  }
-
-  bool pop(uint8_t *out) {
-    if (isEmpty())
-      return false;
-    *out = data[tail];
-    tail = (tail + 1) % BUF_SIZE;
-    return true;
-  }
-
-  bool pushOverwrite(uint8_t value) {
-    if (isFull()) {
-      uint8_t discard;
-      pop(&discard);
-    }
-    return push(value);
-  }
-
-  uint8_t available() { return (head - tail + BUF_SIZE) % BUF_SIZE; }
+struct Motor {
+  bool enabled;
+  int speed;
 };
 
-RingBuffer rxBuf;
-RingBuffer txBuf;
+struct Example {
+  bool flag;
+  int number;
+};
+
+struct Bad {
+  bool a;
+  int x;
+  bool b;
+};
+
+struct Good {
+  int x;
+  bool a;
+  bool b;
+};
+struct robot1 {
+  int speed;
+  float temperature;
+  bool enabled;
+};
+struct robot2 {
+  bool enabled;
+  int speed;
+  float temperature;
+};
+
+
+Motor leftMotor;
 
 void setup() {
   Serial.begin(115200);
+  Serial.printf("sizeof int %d\n", sizeof(int));
+  Serial.printf("sizeof bool %d\n", sizeof(bool));
+  Serial.printf("sizeof Motor %d\n", sizeof(Motor));
 
-  rxBuf.push(42);
-  Serial.printf("rx available: %u, tx available: %u\n", rxBuf.available(),
-                txBuf.available());
+  Serial.printf("sizeof Example %d\n", sizeof(Example));
+  Serial.printf("sizeof Bad %d\n", sizeof(Bad));
+  Serial.printf("sizeof Good %d\n", sizeof(Good));
+
+  Serial.printf("sizeof robot1 %d\n", sizeof(robot1));
+  Serial.printf("sizeof robot2 %d\n", sizeof(robot2));
 }
 
 void loop() {}
