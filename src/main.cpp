@@ -1,72 +1,51 @@
 #include <Arduino.h>
 
-void takesAnArray(int arr[5]) {
-  Serial.printf("sizeof(arr) INSIDE: %u bytes\n", sizeof(arr));
-}
+const uint8_t BUF_SIZE = 8;
 
-// void takesAnArray2(int* arr, size_t size) {
-//   Serial.printf("sizeof(arr) INSIDE: %u bytes\n", sizeof(arr));
-// }
+struct RingBuffer {
+  uint8_t data[BUF_SIZE];
+  uint8_t head;
+  uint8_t tail;
 
-void byValue(int v) { Serial.printf("byValue &v = %p\n", (void *)&v); }
+  bool isEmpty() const { return head == tail; }
+  bool isFull() const { return ((head + 1) % BUF_SIZE) == tail; }
 
-void byReference(int &v) { Serial.printf("byReference &v = %p\n", (void *)&v); }
+  bool push(uint8_t value) {
+    if (isFull())
+      return false; // refuse. Don't corrupt.
+    data[head] = value;
+    head = (head + 1) % BUF_SIZE;
+    return true;
+  }
 
-void byPointer(int *v) { Serial.printf("byPointer &v = %p\n", (void *)&v); }
+  bool pop(uint8_t *out) {
+    if (isEmpty())
+      return false;
+    *out = data[tail];
+    tail = (tail + 1) % BUF_SIZE;
+    return true;
+  }
 
-volatile int idx = 900;
+  bool pushOverwrite(uint8_t value) {
+    if (isFull()) {
+      uint8_t discard;
+      pop(&discard);
+    }
+    return push(value);
+  }
+
+  uint8_t available() { return (head - tail + BUF_SIZE) % BUF_SIZE; }
+};
+
+RingBuffer rxBuf;
+RingBuffer txBuf;
 
 void setup() {
-  // put your setup code here, to run once:
   Serial.begin(115200);
-  delay(1000);
 
-  int numbers[5] = {10, 20, 30, 40, 50};
-
-  char letters[5] = {'A', 'B', 'C', 'D', 'E'};
-  int original = 10;
-  int &alias = original;    // a REFERENCE
-  int *pointer = &original; // a pointer, for comparison
-
-  int *p = numbers;
-  char *cp = letters;
-
-  Serial.printf("&original = %p\n", (void *)&original);
-  Serial.printf("&alias    = %p\n", (void *)&alias);
-  Serial.printf("&pointer  = %p\n", (void *)&pointer);
-
-  Serial.printf("numbers[900] = %d\n", p[idx]);
-
-  Serial.printf("sizeof(numbers): %u bytes\n", sizeof(numbers));
-
-  Serial.printf("sizeof(numbers) OUTSIDE: %u bytes\n", sizeof(numbers));
-  takesAnArray(numbers);
-
-  Serial.printf("p        = %p\n", (void *)p);
-  Serial.printf("&numbers[0] = %p\n", (void *)&numbers[0]);
-  Serial.printf("*p       = %d\n", *p);
-
-  Serial.printf("*(p + 0) = %d\n", *(p + 0));
-  Serial.printf("*(p + 1) = %d\n", *(p + 1));
-  Serial.printf("*(p + 2) = %d\n", *(p + 2));
-
-  Serial.printf("\n");
-  Serial.printf("p     = %p\n", (void *)p);
-  Serial.printf("p + 1 = %p\n", (void *)(p + 1));
-
-  Serial.printf("cp     = %p\n", (void *)cp);
-  Serial.printf("cp + 1 = %p\n", (void *)(cp + 1));
-
-  Serial.printf("&original      = %p\n", (void *)&original);
-  byValue(original);
-  byReference(original);
-  byPointer(&original);
-
-  for (int i = 0; i < 5; i++) {
-    Serial.printf("&numbers[%d] = %p\n", i, (void *)&numbers[i]);
-  }
+  rxBuf.push(42);
+  Serial.printf("rx available: %u, tx available: %u\n", rxBuf.available(),
+                txBuf.available());
 }
 
-void loop() {
-  // put your main code here, to run repeatedly:
-}
+void loop() {}

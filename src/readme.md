@@ -1,419 +1,476 @@
-# Memory, Part 4 — Arrays, references, strings
+# Memory, Part 5 — The ring buffer
 
 You still type every line.
 
 **One idea in this document:**
 
-> An array is **N things laid end to end**, and nothing else. No header, no length,
-> no bounds check. The moment you pass it to a function, it becomes a bare pointer
-> and **the length is gone forever**.
+> A ring buffer turns a **fixed array** into an endless stream, by moving two
+> **indices** instead of moving data. Nothing is ever allocated, nothing is ever
+> copied along, and it cannot fail in any of the ways Parts 2–4 taught you to fear.
 
-Go's slices carry their length with them. C++ raw arrays do not. That single difference
-is the source of more C++ bugs than everything in Parts 1–3 combined.
+This is the first thing you'll build that has a *contract* — rules it promises to obey.
+Which is exactly what makes it testable.
 
 ---
 
-## Step 1 — An array is just things in a row
+## Step 0 — Why not just an array?
+
+Say you're buffering bytes arriving from a UART. Obvious first attempt:
+
+```cpp
+uint8_t buf[256];
+int count = 0;
+
+void push(uint8_t b) { buf[count++] = b; }
+
+uint8_t pop() {
+    uint8_t b = buf[0];
+    for (int i = 0; i < count - 1; i++) buf[i] = buf[i + 1];   // shift everything down
+    count--;
+    return b;
+}
+```
+
+Two problems, and the second is fatal:
+
+1. **`pop()` is O(n).** Every read shifts up to 255 bytes. At 115200 baud that's ~11,000
+   bytes/sec × 255 moves. You're burning the CPU to move data that never needed moving.
+2. **`push` runs off the end.** After 256 pushes, `count` is 256 and `buf[256]` is out of
+   bounds — Part 4, Step 5. Silent corruption of whatever sits next in RAM.
+
+The insight: **the data doesn't need to move. The positions do.**
+
+---
+
+## Step 1 — Two indices
 
 ```cpp
 #include <Arduino.h>
+
+#define BUF_SIZE 8              // deliberately tiny, so we can watch it wrap
+
+uint8_t buffer[BUF_SIZE];
+uint8_t head = 0;               // where the NEXT write goes
+uint8_t tail = 0;               // where the NEXT read comes from
+
+void dump(const char* label) {
+    Serial.printf("%-12s head=%u tail=%u | ", label, head, tail);
+    for (int i = 0; i < BUF_SIZE; i++) Serial.printf("%3u ", buffer[i]);
+    Serial.printf("\n");
+}
 
 void setup() {
     Serial.begin(115200);
     delay(2000);
 
-    int numbers[5] = {10, 20, 30, 40, 50};
-
-    Serial.printf("sizeof(numbers): %u bytes\n", sizeof(numbers));
-
-    for (int i = 0; i < 5; i++) {
-        Serial.printf("  &numbers[%d] = %p\n", i, (void*)&numbers[i]);
-    }
+    dump("empty");
 }
 
 void loop() {}
 ```
 
-```
-sizeof(numbers): 20 bytes
-  &numbers[0] = 0x3ffb2240
-  &numbers[1] = 0x3ffb2244
-  &numbers[2] = 0x3ffb2248
-  &numbers[3] = 0x3ffb224c
-  &numbers[4] = 0x3ffb2250
-```
+Two names to keep straight for the rest of this document:
 
-Exactly 4 bytes apart. No gaps, no metadata between them, nothing before element 0.
-Twenty bytes of RAM containing five ints, and that's the *entire* representation.
+| | |
+|---|---|
+| **head** | the write cursor. Producer moves it. |
+| **tail** | the read cursor. Consumer moves it. |
 
-That's it. That's the whole definition of an array.
+They chase each other around the array. That's the whole design.
 
 ---
 
-## Step 2 — The array name is (almost) a pointer
-
-Add:
+## Step 2 — Naive push and pop
 
 ```cpp
-    int* p = numbers;          // no '&' needed. Look at that.
+void push(uint8_t value) {
+    buffer[head] = value;
+    head++;
+}
 
-    Serial.printf("p        = %p\n", (void*)p);
-    Serial.printf("&numbers[0] = %p\n", (void*)&numbers[0]);
-    Serial.printf("*p       = %d\n", *p);
-```
-
-```
-p        = 0x3ffb2240
-&numbers[0] = 0x3ffb2240      <- identical
-*p       = 10
-```
-
-Written in an expression, an array's name **decays** into a pointer to its first
-element. `numbers` and `&numbers[0]` are the same value. You didn't need `&` because
-the decay already happened.
-
----
-
-## Step 3 — Pointer arithmetic scales for you ⭐
-
-```cpp
-    Serial.printf("*(p + 0) = %d\n", *(p + 0));
-    Serial.printf("*(p + 1) = %d\n", *(p + 1));
-    Serial.printf("*(p + 2) = %d\n", *(p + 2));
-
-    Serial.printf("\n");
-    Serial.printf("p     = %p\n", (void*)p);
-    Serial.printf("p + 1 = %p\n", (void*)(p + 1));
-```
-
-**Predict:** `p` is `0x3ffb2240`. What is `p + 1`?
-
-```
-*(p + 0) = 10
-*(p + 1) = 20
-*(p + 2) = 30
-
-p     = 0x3ffb2240
-p + 1 = 0x3ffb2244      <- +4, not +1
-```
-
-`+ 1` moved **four bytes**, because `p` is an `int*` and `sizeof(int)` is 4. Pointer
-arithmetic is always in units of *the thing pointed at*, never in bytes.
-
-Prove it with a different type:
-
-```cpp
-    char  letters[5] = {'a','b','c','d','e'};
-    char* cp = letters;
-
-    Serial.printf("cp     = %p\n", (void*)cp);
-    Serial.printf("cp + 1 = %p\n", (void*)(cp + 1));      // +1 byte
-```
-
-Same `+ 1`, different distance. The compiler multiplies by `sizeof(T)` for you.
-
-And now the reveal:
-
-```cpp
-    Serial.printf("p[2]     = %d\n", p[2]);
-    Serial.printf("*(p + 2) = %d\n", *(p + 2));
-```
-
-Both print 30, because **`p[2]` is *defined* as `*(p + 2)`**. Square brackets are pure
-syntax sugar over pointer arithmetic. There is no separate "array indexing" machinery
-in the language — indexing *is* pointer arithmetic, spelled prettily.
-
-*(This is guaranteed by the language, not an optimization. It'll behave the same on
-every compiler, at every optimization level.)*
-
----
-
-## Step 4 — The betrayal ⭐⭐⭐
-
-Add a function above `setup()`:
-
-```cpp
-void takesAnArray(int arr[5]) {
-    Serial.printf("  sizeof(arr) INSIDE:  %u bytes\n", sizeof(arr));
+uint8_t pop() {
+    uint8_t value = buffer[tail];
+    tail++;
+    return value;
 }
 ```
 
-Note the `[5]` in the parameter. We told the compiler the size. Call it:
+In `setup()`:
 
 ```cpp
-    Serial.printf("sizeof(numbers) OUTSIDE: %u bytes\n", sizeof(numbers));
-    takesAnArray(numbers);
+    push(10); dump("push 10");
+    push(20); dump("push 20");
+    push(30); dump("push 30");
+
+    Serial.printf("popped: %u\n", pop()); dump("after pop");
+    Serial.printf("popped: %u\n", pop()); dump("after pop");
 ```
 
-**Predict before flashing.**
-
 ```
-sizeof(numbers) OUTSIDE: 20 bytes
-  sizeof(arr) INSIDE:     4 bytes
-```
-
-Four. Not twenty.
-
-**The `[5]` is a lie the language permits you to write.** In a parameter list, C++
-silently rewrites `int arr[5]` into `int* arr`. The size is discarded. You can write
-`int arr[999]` and it makes no difference — try it. It compiles, and `sizeof` is still 4.
-
-You didn't pass an array. **You cannot pass an array.** You passed a pointer to its
-first element, and the length stayed behind in the calling function.
-
-This is why every C API in existence looks like this:
-
-```cpp
-void takesAnArray(int* arr, size_t count);    // the honest version
+empty        head=0 tail=0 |   0   0   0   0   0   0   0   0
+push 10      head=1 tail=0 |  10   0   0   0   0   0   0   0
+push 20      head=2 tail=0 |  10  20   0   0   0   0   0   0
+push 30      head=3 tail=0 |  10  20  30   0   0   0   0   0
+popped: 10
+after pop    head=3 tail=1 |  10  20  30   0   0   0   0   0
+popped: 20
+after pop    head=3 tail=2 |  10  20  30   0   0   0   0   0
 ```
 
-The length must travel as a *separate argument*, because the array cannot carry it.
-`memcpy(dst, src, n)`. `Serial.write(buf, len)`. `snprintf(buf, size, ...)`. Every one
-of them. Now you know why.
+Look at the array on the right: **the 10 and 20 are still sitting there.** We popped
+them and didn't erase anything — we just moved `tail` past them. Same as `free()` in
+Part 3: "consumed" means *the bookkeeping says so*, not that the bytes changed.
 
-> Coming from Go: a slice is a struct — `{pointer, length, capacity}`. It knows how big
-> it is because someone bolted the length on. C++ raw arrays are just the pointer part.
+`pop()` is now O(1). No shifting. That's the first problem solved.
 
 ---
 
-## Step 5 — Nothing is checking
+## Step 3 — Watch it run off the end ⭐
+
+Push nine values into an eight-slot array:
 
 ```cpp
-    volatile int idx = 900;       // volatile so the compiler can't fold this away
-    Serial.printf("numbers[900] = %d\n", p[idx]);
-```
-
-```
-numbers[900] = 1073192544
-```
-
-Your array has 5 elements. You read element 900 — that's 3600 bytes past the end — and
-got a number back. No error. No exception. No crash. It read whatever bytes were sitting
-there and handed them over with a completely straight face.
-
-Now the dangerous direction:
-
-```cpp
-    p[idx] = 42;                  // WRITING 3600 bytes past your array
-```
-
-You just overwrote something. Another variable, a stack frame, a return address — you
-don't know, and nothing will tell you. The program keeps running and fails later,
-somewhere unrelated.
-
-**This is the bug class that eats weeks.** Not because it's hard to fix, but because the
-crash happens nowhere near the cause.
-
-*(The `volatile` matters: without it the compiler may notice `p[900]` is out of bounds
-— that's UB — and do something else entirely, exactly like it did with your dangling
-pointer in Part 2.)*
-
----
-
-## Step 6 — References: a second name for the same bytes
-
-C++ adds something Go doesn't have.
-
-```cpp
-    int  original = 10;
-    int& alias    = original;     // a REFERENCE
-    int* pointer  = &original;    // a pointer, for comparison
-
-    Serial.printf("&original = %p\n", (void*)&original);
-    Serial.printf("&alias    = %p\n", (void*)&alias);
-    Serial.printf("&pointer  = %p\n", (void*)&pointer);
-```
-
-**Predict:** how many distinct addresses?
-
-```
-&original = 0x3ffb2230
-&alias    = 0x3ffb2230      <- IDENTICAL
-&pointer  = 0x3ffb2234      <- different: it's a variable of its own
-```
-
-`alias` has no address of its own, because **a reference is not an object.** It's a
-second *name* for storage that already exists. `pointer`, by contrast, is a real
-variable with real bytes holding a real address (Part 1, Step 4).
-
-```cpp
-    alias = 20;
-    Serial.printf("after alias = 20:  original = %d\n", original);
-
-    *pointer = 30;
-    Serial.printf("after *pointer = 30: original = %d\n", original);
-```
-
-Both print the updated value. Note the syntax difference: `alias = 20` needs no `*`.
-You're just... assigning to `original`, under a different name.
-
-Three rules that follow from "it's a name, not an object":
-
-- A reference **must** be initialised. `int& r;` won't compile — a name for nothing is meaningless.
-- A reference **cannot be null**. There's no way to make one.
-- A reference **cannot be reseated**. `alias = other;` assigns *to original*; it does not point `alias` somewhere new.
-
-> **When to use which:** reference when the thing must exist. Pointer when "nothing" is
-> a legitimate answer, or when you need to change what you're pointing at, or when a C
-> API forces you.
-
----
-
-## Step 7 — Proving that passing copies
-
-Three functions above `setup()`:
-
-```cpp
-void byValue(int v)     { Serial.printf("  byValue     &v = %p\n", (void*)&v); }
-void byReference(int& v){ Serial.printf("  byReference &v = %p\n", (void*)&v); }
-void byPointer(int* v)  { Serial.printf("  byPointer    v = %p\n", (void*)v);  }
-```
-
-```cpp
-    Serial.printf("&original      = %p\n", (void*)&original);
-    byValue(original);
-    byReference(original);
-    byPointer(&original);
-```
-
-```
-&original      = 0x3ffb2230
-  byValue     &v = 0x3ffb21f0      <- DIFFERENT. A copy, in the callee's frame.
-  byReference &v = 0x3ffb2230      <- same bytes. No copy.
-  byPointer    v = 0x3ffb2230      <- same bytes. No copy.
-```
-
-`byValue` got its own variable in its own stack frame (Part 2). Changing it changes
-nothing back home. The other two are working on the original.
-
-For an `int` the copy is 4 bytes and irrelevant. For a 200-byte struct passed in a loop,
-that copy is real work and real stack space — which is why you'll see `const Config&`
-everywhere in C++ code. It means *"I need to read this and I promise not to change it,
-and please don't copy 200 bytes."*
-
----
-
-## Step 8 — A string is an array with a zero on the end
-
-```cpp
-    char word[] = "PIO";
-
-    Serial.printf("sizeof(\"PIO\") = %u\n", sizeof(word));
-
-    for (size_t i = 0; i < sizeof(word); i++) {
-        Serial.printf("  word[%u] = %3d  '%c'\n",
-                      i, word[i], word[i] ? word[i] : '.');
+    for (int i = 1; i <= 9; i++) {
+        push(i * 10);
+        dump("push");
     }
 ```
 
-**Predict:** three letters. What's `sizeof`?
+**Predict:** what happens on the ninth push?
 
 ```
-sizeof("PIO") = 4
-  word[0] =  80  'P'
-  word[1] =  73  'I'
-  word[2] =  79  'O'
-  word[3] =   0  '.'      <- the terminator
+push         head=1 tail=0 |  10   0   0   0   0   0   0   0
+...
+push         head=8 tail=0 |  10  20  30  40  50  60  70  80
+push         head=9 tail=0 |  10  20  30  40  50  60  70  80      <- ???
 ```
 
-**Four bytes for three letters.** There is no length stored anywhere — the *only* thing
-marking the end of a C string is a zero byte. Every string function (`strlen`, `printf`,
-`Serial.println`) works by walking forward until it finds one.
+The ninth push wrote to `buffer[8]`. Your array has indices 0–7. **You just corrupted
+whatever variable lives next to `buffer` in RAM** — quite possibly `head` and `tail`
+themselves.
 
-So what happens if there isn't one?
-
-```cpp
-    char bad[3] = {'a', 'b', 'c'};    // exactly 3 chars, NO room for '\0'
-    Serial.println(bad);
-```
-
-```
-abc±?Vÿ...
-```
-
-`println` walked past the end of your array, straight into whatever came next in RAM,
-and kept printing until it happened to hit a zero byte. Same class of bug as Step 5 —
-the array had no length, so nothing could stop the read.
-
-*(Your exact garbage will differ, and it might even print cleanly if the next byte
-happens to be zero. That's what makes it nasty: it can look fine on your bench and fail
-on someone else's board.)*
+No crash. No warning. Exactly Part 4, Step 5.
 
 ---
 
-## Step 9 — Why embedded code avoids `String`
+## Step 4 — Wrapping
 
-Arduino's `String` class is friendly. Watch what it costs.
+The fix is one operator. When the index reaches the end, send it back to zero:
 
 ```cpp
-    Serial.printf("free heap before: %u\n", ESP.getFreeHeap());
+void push(uint8_t value) {
+    buffer[head] = value;
+    head = (head + 1) % BUF_SIZE;      // <-- wrap
+}
 
-    String s = "start";
-    for (int i = 0; i < 20; i++) {
-        s += "-more";
+uint8_t pop() {
+    uint8_t value = buffer[tail];
+    tail = (tail + 1) % BUF_SIZE;      // <-- wrap
+    return value;
+}
+```
+
+Re-run the nine pushes:
+
+```
+push         head=1 tail=0 |  10   0   0   0   0   0   0   0
+...
+push         head=7 tail=0 |  10  20  30  40  50  60  70   0
+push         head=0 tail=0 |  10  20  30  40  50  60  70  80     <- head wrapped to 0
+push         head=1 tail=0 |  90  20  30  40  50  60  70  80     <- 90 landed in slot 0
+```
+
+There it is. `head` came back around and the 90 overwrote the 10.
+
+**That's the "ring".** The array is still linear in memory — the addresses from Part 4
+haven't changed — but the *indices* travel in a circle. The circle exists only in the
+arithmetic.
+
+But look at the last line and you'll see the real problem.
+
+---
+
+## Step 5 — The ambiguity ⭐⭐⭐
+
+```
+head=0 tail=0    <- after 8 pushes: the buffer is FULL
+head=0 tail=0    <- at startup:     the buffer is EMPTY
+```
+
+**Identical state. Opposite meanings.**
+
+Verify it:
+
+```cpp
+    // reset
+    head = 0; tail = 0;
+    dump("start");
+
+    for (int i = 1; i <= 8; i++) push(i * 10);
+    dump("8 pushes");
+```
+
+```
+start        head=0 tail=0 |   0   0   0   0   0   0   0   0
+8 pushes     head=0 tail=0 |  10  20  30  40  50  60  70  80
+```
+
+Two indices, `BUF_SIZE` slots, and **`BUF_SIZE + 1` possible fill levels** (0 through 8).
+You cannot encode 9 states in 8 positions. That's not a bug in your code — it's
+arithmetic. It's why every ring buffer implementation has to make a choice here.
+
+Two standard answers:
+
+| | |
+|---|---|
+| **Keep a count** | Add `uint8_t count`. Unambiguous, uses all slots. But now three variables must stay in sync — which becomes a genuine hazard once an ISR and a task are both touching it. |
+| **Sacrifice one slot** | Declare `head == tail` to mean *empty*, and never let `head` catch up to `tail`. Capacity becomes `BUF_SIZE - 1`. Only two variables, and each is written by exactly one side. |
+
+We'll sacrifice a slot. You give up one byte and get a property that matters enormously
+later: **`head` is written only by the producer, `tail` only by the consumer.** That's
+what makes this safe to share between an ISR and a task without a mutex — and it's why
+this exact structure sits underneath `Serial`.
+
+---
+
+## Step 6 — The real implementation
+
+```cpp
+bool isEmpty() {
+    return head == tail;
+}
+
+bool isFull() {
+    return ((head + 1) % BUF_SIZE) == tail;    // full = one step behind tail
+}
+
+bool push(uint8_t value) {
+    if (isFull()) return false;                // refuse. Don't corrupt.
+    buffer[head] = value;
+    head = (head + 1) % BUF_SIZE;
+    return true;
+}
+
+bool pop(uint8_t* out) {
+    if (isEmpty()) return false;
+    *out = buffer[tail];                       // write through the pointer — Part 1, Step 5
+    tail = (tail + 1) % BUF_SIZE;
+    return true;
+}
+
+uint8_t available() {
+    return (head - tail + BUF_SIZE) % BUF_SIZE;
+}
+```
+
+Four things worth noticing:
+
+**`push` returns `bool`.** Full is not an error, it's a *fact*, and the caller decides
+what to do about it. This is the contract: *push never writes out of bounds, and tells
+you if it didn't write.*
+
+**`pop` takes `uint8_t* out`.** Why not just return the byte? Because every possible
+`uint8_t` value is valid data — there's no spare value to mean "nothing". So the return
+channel carries success, and the pointer carries the data. You'll see this pattern
+everywhere in C.
+
+**`available()` adds `BUF_SIZE` before the modulo.** Because `head - tail` can go
+negative when head has wrapped and tail hasn't. Adding `BUF_SIZE` first keeps it
+positive. Test it: push 6, pop 4, push 3, and check `available()` is 5.
+
+**Nothing here can fail.** No `malloc`, so no leak (Part 3, Step 4), no fragmentation
+(Step 6), no null return to check. The buffer exists from boot to power-off. This is the
+payoff for everything in Part 3.
+
+---
+
+## Step 7 — Prove the wrap
+
+```cpp
+    head = 0; tail = 0;
+
+    Serial.printf("full? %d  empty? %d  available=%u\n", isFull(), isEmpty(), available());
+
+    for (int i = 1; i <= 10; i++) {
+        bool ok = push(i * 10);
+        Serial.printf("push %3d -> %s | available=%u\n", i * 10, ok ? "ok" : "FULL", available());
+    }
+```
+
+**Predict:** eight slots. How many pushes succeed?
+
+```
+push  10 -> ok | available=1
+...
+push  70 -> ok | available=7
+push  80 -> FULL | available=7
+push  90 -> FULL | available=7
+push 100 -> FULL | available=7
+```
+
+**Seven.** Not eight — that's the sacrificed slot from Step 5, and it's the correct
+behaviour, not a bug. Now drain it and watch the indices lap each other:
+
+```cpp
+    uint8_t v;
+    while (pop(&v)) {
+        Serial.printf("popped %3u | head=%u tail=%u available=%u\n", v, head, tail, available());
     }
 
-    Serial.printf("free heap after:  %u\n", ESP.getFreeHeap());
-    Serial.printf("sizeof(String) object: %u\n", sizeof(String));
+    Serial.printf("empty pop -> %d\n", pop(&v));   // 0. Refused, didn't crash.
 ```
 
-Every `+=` that outgrows the current buffer does: `malloc` a bigger one, copy everything
-across, `free` the old one. Twenty appends is up to twenty allocate/free cycles of
-*varying sizes* — which is the fragmentation engine from Part 3, Step 6, running in a
-loop.
-
-Note `sizeof(String)` is small (~16 bytes). The object is a handle; the characters are
-on the heap. That's why a `String` member in a struct looks cheap and isn't.
-
-**The embedded answer:**
-
-```cpp
-    char buf[64];
-    snprintf(buf, sizeof(buf), "temp=%d hum=%d", 25, 60);
-    Serial.println(buf);
-```
-
-Fixed 64 bytes, on the stack, allocated once, cannot fragment, cannot leak, cannot fail.
-`snprintf` takes the size as a separate argument — Step 4 again — and **will not write
-past it.** That's the entire safety mechanism: you told it the length, because the array
-couldn't.
-
-Always `sizeof(buf)`, never a hardcoded `64`. Change the array size later and the call
-updates itself.
+Then push and pop alternately, forever, and watch `head` and `tail` chase each other
+around the ring indefinitely. Nothing accumulates. Nothing grows. It will run for a
+decade.
 
 ---
 
-## Step 10 — The modern escape hatch
+## Step 8 — Bundle it into a struct
 
-C++ does have arrays that remember their size:
+Right now `buffer`, `head`, and `tail` are globals — so you can only ever have **one**.
+Group them:
 
 ```cpp
-#include <array>
+struct RingBuffer {
+    uint8_t data[BUF_SIZE];
+    uint8_t head = 0;
+    uint8_t tail = 0;
 
-    std::array<int, 5> arr = {10, 20, 30, 40, 50};
+    bool isEmpty() const { return head == tail; }
+    bool isFull()  const { return ((head + 1) % BUF_SIZE) == tail; }
 
-    Serial.printf("size(): %u\n", arr.size());     // the length travels WITH it
+    bool push(uint8_t value) {
+        if (isFull()) return false;
+        data[head] = value;
+        head = (head + 1) % BUF_SIZE;
+        return true;
+    }
+
+    bool pop(uint8_t* out) {
+        if (isEmpty()) return false;
+        *out = data[tail];
+        tail = (tail + 1) % BUF_SIZE;
+        return true;
+    }
+
+    uint8_t available() const { return (head - tail + BUF_SIZE) % BUF_SIZE; }
+};
 ```
 
-`std::array` is exactly as fast and exactly as big as a raw array — zero overhead — but
-it doesn't decay, so `sizeof` and `.size()` survive being passed around. Use it where you
-can. You still need to understand raw arrays, because every C API, every ESP-IDF
-function, and every driver you'll ever touch speaks in `(pointer, length)`.
+Now:
+
+```cpp
+    RingBuffer rxBuf;
+    RingBuffer txBuf;
+
+    rxBuf.push(42);
+    Serial.printf("rx available: %u, tx available: %u\n",
+                  rxBuf.available(), txBuf.available());
+```
+
+```
+rx available: 1, tx available: 0
+```
+
+Two independent buffers. Same code.
+
+Check the size, and think about where it lives:
+
+```cpp
+    Serial.printf("sizeof(RingBuffer): %u\n", sizeof(RingBuffer));
+```
+
+10 bytes — 8 of data, 2 of indices. And `rxBuf` is a **local variable**, so it's on the
+stack (Part 2). Declare it global and it's in `.bss`. Either way: **allocated once, at a
+known moment, with a known size.** You know exactly what this costs. Try saying that
+about a `String`.
+
+`const` on `isEmpty`, `isFull`, `available` means *"this method doesn't modify the
+object."* The compiler enforces it. It's free documentation that can't go stale.
+
+---
+
+## Step 9 — Overflow is a design decision
+
+`push` currently **refuses** when full. That's one of two valid policies:
+
+```cpp
+    bool pushOverwrite(uint8_t value) {
+        if (isFull()) {
+            uint8_t discard;
+            pop(&discard);          // drop the OLDEST byte to make room
+        }
+        return push(value);
+    }
+```
+
+| Policy | Loses | Right for |
+|---|---|---|
+| **Refuse** (current) | the newest data | commands, packets — where dropping a byte corrupts a message |
+| **Overwrite oldest** | the oldest data | sensor telemetry, logs — where the latest reading is what matters |
+
+There is no default. Your drone's IMU stream wants overwrite; its command channel wants
+refuse. Pick deliberately, and write down which one you picked — because this is exactly
+the kind of thing a test should pin down.
+
+---
+
+## Step 10 — What you just built
+
+This structure is under almost everything you use:
+
+- `Serial` — a UART ISR pushes each arriving byte; your `Serial.read()` pops.
+- FreeRTOS queues — the same idea, plus blocking and locking (Part 3 of the plan).
+- Audio and DMA buffers, keyboard scan codes, log ring buffers.
+
+And it's the reason `Serial.available()` exists at all — it's this `available()`,
+reporting the gap between two indices.
+
+---
+
+## Bonus — the power-of-two trick, and an honest caveat
+
+You'll see this everywhere in embedded code:
+
+```cpp
+    head = (head + 1) & (BUF_SIZE - 1);      // instead of % BUF_SIZE
+```
+
+When `BUF_SIZE` is a power of two, `x % 256` and `x & 255` give identical results for
+unsigned values. The masking version is a single CPU instruction; division is many.
+
+**The caveat, given our track record in this series:** with `BUF_SIZE` a compile-time
+constant power of two, GCC *already* performs this substitution for you. Write `%`,
+inspect the disassembly, and you'll find an `AND`. So the folklore that you *must* hand-
+write the mask is, for this case, out of date — the same lesson as your vanishing
+`malloc`, from the other direction: **stop guessing what the compiler emits and go look.**
+
+```
+pio run -t nm       # or: xtensa-esp32-elf-objdump -d .pio/build/esp32dev/firmware.elf
+```
+
+It still matters when the size is a runtime variable, and it's still a good habit —
+but now you know *why*, rather than because someone told you.
+
+The one thing that genuinely matters: **make your buffer size a power of two anyway.**
+It costs nothing and keeps the option open.
 
 ---
 
 ## Checkpoint
 
-1. `int a[5]`. Why is `sizeof(a)` 20 here but 4 inside a function you passed it to?
-2. `p` is an `int*` holding `0x1000`. What is `p + 1`? What if `p` were a `char*`?
-3. What is `p[3]` *defined* as?
-4. Why does every C function that takes an array also take a length?
-5. `int& r = x;` — why does `&r` equal `&x`?
-6. Why is `sizeof("PIO")` 4?
-7. You pass a 200-byte struct by value into a function called every loop. What's the cost?
-8. Why can a fixed `char buf[64]` never fragment the heap?
+1. Why is `pop()` O(1) here but O(n) in the naive array version?
+2. What does `head == tail` mean — and why is that a problem?
+3. Why does a 8-slot buffer only hold 7 bytes?
+4. Why does `pop` take `uint8_t*` instead of returning the byte?
+5. Why can this buffer never fragment the heap?
+6. `head` is 2, `tail` is 6, `BUF_SIZE` is 8. What is `available()`?
+7. Which overflow policy would you pick for GPS telemetry? For a Modbus command frame?
+8. Why does it matter that `head` is only ever written by the producer?
 
 ---
 
-**Next:** the ring buffer. A fixed `uint8_t[256]`, a head, a tail — no heap, no
-fragmentation, no failure mode. And because it makes *promises*, it gets tests.
+**Next:** you'll pull this out of `main.cpp` into a real PlatformIO library, and write
+tests that run on your laptop in milliseconds — no board required. That's where your
+list of promises turns into code that checks them.
