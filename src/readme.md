@@ -1,20 +1,19 @@
-Perfect. This lesson is one of the most important in C++, especially for embedded systems.
-
-After this lesson, things like this:
-
-```cpp
-const String&
-const Motor&
-const RingBuffer&
-```
-
-will finally make sense.
-
-And later, pointers become much easier because references are really just a safer introduction to the same idea.
 
 ---
 
-# Lesson 9 - References (`&`)
+# Lesson 11 – Classes
+
+Before we start, I want to tell you something that almost every C++ course gets wrong.
+
+Most books begin with:
+
+> "A class is like a blueprint."
+
+Technically true.
+
+Practically useless.
+
+Instead, we're going to start with something you already know.
 
 ---
 
@@ -22,17 +21,16 @@ And later, pointers become much easier because references are really just a safe
 
 By the end of this lesson you'll understand:
 
-* What a reference is.
-* Why references exist.
-* The difference between passing by value and passing by reference.
-* Why almost every embedded library uses references.
-* Why `const Motor&` is everywhere.
+* Why C++ has both `struct` and `class`.
+* The real difference between them.
+* Why almost every embedded library uses classes.
+* Why classes are about **protecting data**, not just grouping it.
 
 ---
 
 # 🔧 Engineering Problem
 
-Let's go back to our `Motor`.
+Let's start with your `Motor`.
 
 ```cpp
 struct Motor
@@ -48,65 +46,116 @@ struct Motor
         name = motorName;
     }
 };
+```
 
+Looks good.
+
+Now imagine another programmer writes this:
+
+```cpp
 Motor leftMotor(18, "Left");
+
+leftMotor.speed = 100000;
+leftMotor.pin = -57;
+leftMotor.name = "";
 ```
 
-Now we write a function.
+Question:
 
-```cpp
-void printMotor(Motor motor)
-{
-    Serial.println(motor.pin);
-}
-```
-
-Then call
-
-```cpp
-printMotor(leftMotor);
-```
-
-Simple question.
+Should this be allowed?
 
 ---
 
 ## 🤔 Discover
 
-When the function begins...
+Nothing in the struct stops them.
 
-How many `Motor` objects exist?
+Even worse...
 
-Think before answering.
-
-Do we have
-
-```text
-leftMotor
-```
-
-only?
-
-Or does the function create another one?
-
----
-
-Let's investigate.
-
----
-
-# 🧪 Experiment 1
-
-We'll use memory addresses.
+They can do this:
 
 ```cpp
-#include <Arduino.h>
+leftMotor.pin = 9999;
+```
 
-struct Motor
+Or
+
+```cpp
+leftMotor.speed = -500;
+```
+
+Or
+
+```cpp
+leftMotor.name = "";
+```
+
+The object is now in a nonsense state.
+
+The constructor carefully initialized everything...
+
+Then anyone could immediately break it.
+
+---
+
+### Think about a car
+
+Imagine buying a car.
+
+Should anyone be allowed to do this?
+
+```text
+car.engineRPM = 500000
+
+car.airbagDeployed = true
+
+car.fuelLevel = -10
+```
+
+No.
+
+Cars don't let you reach inside and change everything.
+
+Instead they give you controls.
+
+```text
+Accelerator
+
+Brake
+
+Steering Wheel
+```
+
+You ask the car to do something.
+
+You don't manipulate its internals directly.
+
+---
+
+# This is the problem classes solve.
+
+Not because `class` is magical.
+
+Because we want to **protect the object**.
+
+---
+
+# First surprise
+
+I want you to see something.
+
+Take your struct.
+
+Change only one word.
+
+```cpp
+class Motor
 {
     int speed;
     int pin;
     String name;
+
+public:
 
     Motor(int gpio, String motorName)
     {
@@ -115,21 +164,234 @@ struct Motor
         name = motorName;
     }
 };
+```
 
+That's it.
+
+Question.
+
+Will this compile?
+
+```cpp
 Motor leftMotor(18, "Left");
 
-void printMotor(Motor motor)
+leftMotor.speed = 100;
+```
+
+---
+
+## Prediction
+
+Yes?
+
+No?
+
+Why?
+
+---
+
+# The Big Difference
+
+Here's the difference.
+
+| `struct`                          | `class`                            |
+| --------------------------------- | ---------------------------------- |
+| Members are **public** by default | Members are **private** by default |
+
+That's it.
+
+Seriously.
+
+Most beginners expect a huge list of differences.
+
+There isn't one.
+
+Both can have:
+
+* Variables
+* Functions
+* Constructors
+* Destructors
+* References
+* Templates
+
+The default access level is the main difference.
+
+---
+
+# What does `private` mean?
+
+Imagine this:
+
+```cpp
+class Motor
 {
-    Serial.printf("Inside function : %p\n", &motor);
+    int speed;
+};
+```
+
+Outside the class:
+
+```cpp
+Motor leftMotor;
+
+leftMotor.speed = 100;
+```
+
+The compiler says:
+
+> No.
+
+> `speed` is private.
+
+Only the class itself is allowed to touch it.
+
+---
+
+# But wait...
+
+If nobody can touch `speed`...
+
+How do we ever change it?
+
+Good question.
+
+We don't expose the variable.
+
+We expose a function.
+
+```cpp
+class Motor
+{
+private:
+
+    int speed;
+
+public:
+
+    void setSpeed(int newSpeed)
+    {
+        speed = newSpeed;
+    }
+};
+```
+
+Now people write
+
+```cpp
+leftMotor.setSpeed(100);
+```
+
+instead of
+
+```cpp
+leftMotor.speed = 100;
+```
+
+---
+
+# Why is this better?
+
+Because now we can validate the input.
+
+```cpp
+void setSpeed(int newSpeed)
+{
+    if(newSpeed < 0)
+        newSpeed = 0;
+
+    if(newSpeed > 255)
+        newSpeed = 255;
+
+    speed = newSpeed;
 }
+```
+
+Now this:
+
+```cpp
+leftMotor.setSpeed(1000);
+```
+
+becomes
+
+```text
+255
+```
+
+The object protects itself.
+
+---
+
+# 🧠 Mental Model
+
+Think about a vending machine.
+
+You can't reach inside and move the snacks.
+
+Instead, you press buttons.
+
+```text
+Button
+
+↓
+
+Machine decides
+
+↓
+
+Snack comes out
+```
+
+A class works the same way.
+
+You ask it to perform actions.
+
+You don't manipulate its internals directly.
+
+---
+
+# 🧪 Experiment
+
+Write this.
+
+```cpp
+#include <Arduino.h>
+
+class Motor
+{
+private:
+    int speed;
+
+public:
+    Motor()
+    {
+        speed = 0;
+    }
+
+    void setSpeed(int value)
+    {
+        speed = value;
+    }
+
+    int getSpeed()
+    {
+        return speed;
+    }
+};
+
+Motor leftMotor;
 
 void setup()
 {
     Serial.begin(115200);
 
-    Serial.printf("Original object : %p\n", &leftMotor);
+    leftMotor.setSpeed(120);
 
-    printMotor(leftMotor);
+    Serial.println(leftMotor.getSpeed());
+
+    // Uncomment this:
+    // leftMotor.speed = 500;
 }
 
 void loop()
@@ -141,437 +403,89 @@ void loop()
 
 ## Prediction
 
-Before running...
-
-Question:
-
-Will the two addresses be
-
-the same?
-
-or
-
-different?
-
-Don't guess.
-
-Reason it out.
-
----
-
-# 🧠 Imagine a photocopier
-
-Suppose you have a blueprint.
-
-```
-Original Blueprint
-```
-
-Now someone says
-
-> I need to inspect it.
-
-Option 1
-
-Give them the original.
-
-Option 2
-
-Photocopy it.
-
-Which one is safer?
-
-The copy.
-
----
-
-That's exactly what C++ does by default.
-
-When you write
+If you uncomment
 
 ```cpp
-void printMotor(Motor motor)
+leftMotor.speed = 500;
 ```
 
-the parameter
-
-```cpp
-motor
-```
-
-is **a copy**.
-
-Not the original.
-
----
-
-So memory looks like
-
-```
-leftMotor
-
-+----------------+
-| speed          |
-| pin            |
-| name           |
-+----------------+
-
-
-motor
-
-+----------------+
-| speed          |
-| pin            |
-| name           |
-+----------------+
-```
-
-Two completely separate objects.
-
----
-
-# Let's prove it
-
-Modify the function.
-
-```cpp
-void printMotor(Motor motor)
-{
-    motor.speed = 999;
-}
-```
-
-Then
-
-```cpp
-printMotor(leftMotor);
-
-Serial.println(leftMotor.speed);
-```
-
-Prediction.
-
-Will it print
-
-```text
-999
-```
-
-or
-
-```text
-0
-```
-
-?
-
----
-
-## Think carefully
-
-If `motor` is a copy...
-
-Changing it should not affect
-
-```cpp
-leftMotor
-```
-
----
-
-# Why is this bad?
-
-Imagine this struct.
-
-```cpp
-struct Robot
-{
-    Motor motors[4];
-
-    float imu[100];
-
-    float lidar[500];
-
-    RingBuffer telemetry;
-};
-```
-
-That's a pretty large object.
-
-Now suppose we write
-
-```cpp
-void updateRobot(Robot robot)
-{
-}
-```
-
-Every time we call
-
-```cpp
-updateRobot(myRobot);
-```
-
-the compiler copies
-
-the **entire robot**.
-
-Thousands of bytes.
-
-Just to call one function.
-
-On an ESP32...
-
-That's expensive.
-
----
-
-# 💡 There has to be a better way
-
-Instead of giving someone a photocopy...
-
-What if we simply gave them the original?
-
-Not a copy.
-
-The actual object.
-
-That's what a reference does.
-
----
-
-# Meet `&`
-
-Now we write
-
-```cpp
-void printMotor(Motor& motor)
-{
-}
-```
-
-Notice only one change.
-
-```cpp
-&
-```
-
-Question.
-
-What does that mean?
-
-It means
-
-> **motor is another name for an existing object.**
-
-Not a copy.
-
-No new memory.
-
----
-
-Think of it like a nickname.
-
-Suppose your friend is called
-
-```
-Christopher
-```
-
-You call him
-
-```
-Chris
-```
-
-How many people exist?
-
-One.
-
-Two names.
-
-Same person.
-
-That's a reference.
-
----
-
-Now memory looks like
-
-```
-leftMotor
-
-+----------------+
-| speed          |
-| pin            |
-| name           |
-+----------------+
-
-motor
-   │
-   │
-   └──────────────► leftMotor
-```
-
-No copy.
-
----
-
-# Experiment 2
-
-```cpp
-void printMotor(Motor& motor)
-{
-    Serial.printf("%p\n", &motor);
-}
-```
-
-Prediction.
-
-Will the addresses now be
-
-the same
-
-or
-
-different?
-
----
-
-# Another experiment
-
-```cpp
-void printMotor(Motor& motor)
-{
-    motor.speed = 999;
-}
-```
-
-Then
-
-```cpp
-printMotor(leftMotor);
-
-Serial.println(leftMotor.speed);
-```
-
-Prediction.
-
-999?
-
-0?
+Will it compile?
 
 Why?
 
 ---
 
-# 🧠 Mental Model
-
-Passing by value
-
-```
-leftMotor
-
-↓
-
-COPY
-
-↓
-
-motor
-```
-
-Two objects.
-
----
-
-Passing by reference
-
-```
-leftMotor
-
-▲
-│
-│
-motor
-```
-
-One object.
-
-Two names.
-
----
-
 # 🌍 Real World Connection
 
-Imagine your drone.
+Think about the libraries you've used:
 
 ```cpp
-struct DroneState
-{
-    IMU imu;
-    GPS gps;
-    Battery battery;
-    Motors motors;
-};
+WiFi.begin(...);
 ```
 
-Suppose this object is
-
-4 KB.
-
-Passing by value
+You don't do this:
 
 ```cpp
-void update(DroneState drone)
+WiFi.connected = true;
 ```
 
-copies
+---
 
-4 KB
-
-every function call.
-
-Passing by reference
+Or:
 
 ```cpp
-void update(DroneState& drone)
+Serial.begin(115200);
 ```
 
-copies
+You don't write:
 
-nothing.
+```cpp
+Serial.baudRate = 115200;
+```
 
-Just another name.
+The library exposes **functions**, not its internal variables.
 
-Huge performance improvement.
+That's exactly what classes are designed for.
 
 ---
 
 # 🎯 Challenge
 
-Without compiling, answer these.
+Without compiling, answer these:
 
 ```cpp
-Motor leftMotor(18, "Left");
-
-void stopMotor(Motor& motor)
+class Battery
 {
-    motor.speed = 0;
-}
+private:
+    float voltage;
 
-void setup()
-{
-    leftMotor.speed = 120;
+public:
+    Battery()
+    {
+        voltage = 12.6;
+    }
 
-    stopMotor(leftMotor);
-}
+    void setVoltage(float v)
+    {
+        voltage = v;
+    }
+
+    float getVoltage()
+    {
+        return voltage;
+    }
+};
+
+Battery battery;
 ```
 
-1. How many `Motor` objects exist after `stopMotor(leftMotor)` is called?
-2. Is a new `Motor` created?
-3. What is `leftMotor.speed` after the function returns?
-4. If you printed `&leftMotor` and `&motor` inside `stopMotor`, would the addresses match?
+### Questions
+
+1. Can `battery.voltage = 10.5;` compile?
+2. How should another programmer change the voltage?
+3. Why is `voltage` private instead of public?
+4. Does `Battery` still have a constructor?
+5. Does `Battery` still receive a hidden `this` pointer?
 
 ---
 
@@ -579,87 +493,65 @@ void setup()
 
 ### Mistake 1
 
-Thinking `&` always means "address of."
+Thinking `class` is a completely different language feature from `struct`.
 
-You already know this usage:
+It isn't.
 
-```cpp
-&leftMotor
-```
-
-That means:
-
-> Give me the address.
-
-But here:
-
-```cpp
-Motor& motor
-```
-
-the `&` is part of the **type declaration**.
-
-It means:
-
-> This variable is a reference.
-
-Same symbol.
-
-Different meaning depending on the context.
-
-We'll explore why C++ reused the same symbol in a later lesson.
+A class is essentially a struct with a different default access level.
 
 ---
 
 ### Mistake 2
 
-Thinking a reference creates another object.
+Making every variable public.
+
+If anyone can freely modify your object's internal state, the object can't protect itself or enforce valid values.
+
+---
+
+### Mistake 3
+
+Thinking `private` means the variable disappears.
 
 It doesn't.
 
-It creates another **name** for the same object.
+The variable is still inside every object in memory.
+
+Only the compiler enforces who is allowed to access it.
 
 ---
 
 # ✅ Key Takeaways
 
-* Passing by value creates a copy.
-* Passing by reference creates no copy.
-* A reference is another name for an existing object.
-* References improve performance for large objects.
-* Modifying a reference modifies the original object.
+* `struct` and `class` are almost the same.
+* The biggest difference is the default access level.
+* Classes hide data and expose controlled operations.
+* This protects objects from invalid states.
+* Professional embedded libraries use classes because they provide safer interfaces.
 
 ---
 
 # 🚀 Preview
 
-There is still one danger with references.
-
-Suppose you write:
+Today's lesson introduced two new keywords:
 
 ```cpp
-void printMotor(Motor& motor)
-{
-    Serial.println(motor.pin);
-}
+private:
 ```
 
-This function only wants to **read** the motor.
-
-But because it's a non-const reference, it could accidentally do this:
+and
 
 ```cpp
-motor.speed = 999;
+public:
 ```
 
-How can we tell the compiler:
+Next lesson, we'll go much deeper into **access modifiers**.
 
-> "I want the efficiency of a reference, but I promise not to modify the object."
+We'll answer questions like:
 
-That leads us naturally to one of the most common patterns in modern C++:
+* Why make a function `private`?
+* When should a variable be `public`?
+* What should a class expose, and what should it hide?
+* How do you design an API that is easy to use but hard to misuse?
 
-```cpp
-const Motor& motor
-```
-
-Once you understand that, you'll finally know why nearly every professional embedded API uses `const` references.
+That lesson is less about C++ syntax and more about **thinking like a library designer**—which is exactly the mindset you'll need when we start building your own UART, sensor, and robotics libraries.
