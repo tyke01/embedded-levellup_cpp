@@ -1,594 +1,20 @@
+Perfect. This lesson is one of the most important in C++, especially for embedded systems.
 
-# Lesson 7 - Constructors
+After this lesson, things like this:
+
+```cpp
+const String&
+const Motor&
+const RingBuffer&
+```
+
+will finally make sense.
+
+And later, pointers become much easier because references are really just a safer introduction to the same idea.
 
 ---
 
-# 🎯 Objective
-
-By the end of this lesson you will understand:
-
-* What a constructor is.
-* Why constructors exist.
-* When they are automatically called.
-* How they initialize an object.
-* Why embedded libraries use constructors everywhere.
-
----
-
-# 🔧 Engineering Problem
-
-Let's go back to our ring buffer.
-
-```cpp
-struct RingBuffer
-{
-    uint8_t data[8];
-    uint8_t head;
-    uint8_t tail;
-};
-
-RingBuffer rxBuf;
-```
-
-Question:
-
-**When `rxBuf` is created...**
-
-What are
-
-```cpp
-head
-```
-
-and
-
-```cpp
-tail
-```
-
-?
-
----
-
-## Think first.
-
-Don't answer from experience.
-
-Imagine you're the compiler.
-
-Memory is allocated.
-
-```text
-+----------------------+
-| data                 |
-|                      |
-| head                 |
-| tail                 |
-+----------------------+
-```
-
-Who put zeros there?
-
----
-
-## Let's experiment
-
-Create this program.
-
-```cpp
-#include <Arduino.h>
-
-struct RingBuffer
-{
-    uint8_t data[8];
-    uint8_t head;
-    uint8_t tail;
-};
-
-RingBuffer rx;
-
-void setup()
-{
-    Serial.begin(115200);
-
-    Serial.printf("head = %d\n", rx.head);
-    Serial.printf("tail = %d\n", rx.tail);
-}
-
-void loop()
-{
-}
-```
-
-### Prediction
-
-Before running...
-
-Write down what you think happens.
-
-Do **not** rely on luck.
-
----
-
-# 🤔 Why this is a problem
-
-Suppose the values happen to be
-
-```text
-head = 146
-
-tail = 88
-```
-
-Would your ring buffer work?
-
-No.
-
-The very first
-
-```cpp
-push()
-```
-
-would do
-
-```cpp
-data[146] = value;
-```
-
-Disaster.
-
----
-
-So what do we normally do?
-
-We manually initialise everything.
-
-```cpp
-RingBuffer rx;
-
-void setup()
-{
-    rx.head = 0;
-    rx.tail = 0;
-}
-```
-
-Works.
-
-Now create another.
-
-```cpp
-RingBuffer tx;
-
-void setup()
-{
-    rx.head = 0;
-    rx.tail = 0;
-
-    tx.head = 0;
-    tx.tail = 0;
-}
-```
-
-Now ten buffers.
-
-```cpp
-imu.head = 0;
-imu.tail = 0;
-
-gps.head = 0;
-gps.tail = 0;
-
-can.head = 0;
-can.tail = 0;
-
-...
-```
-
-Notice what's happening?
-
-We're repeating ourselves.
-
-Even worse...
-
-What if we forget one?
-
----
-
-# 💡 Imagine buying a car
-
-Suppose every time you bought a car you had to remember to do this:
-
-```text
-Install engine
-
-Install steering wheel
-
-Install seats
-
-Install brakes
-```
-
-That would be terrible.
-
-Instead...
-
-The factory does it **before you receive the car.**
-
-You simply get in and drive.
-
-Wouldn't it be nice if a `RingBuffer` could do the same?
-
----
-
-# 🏗 Discover
-
-Imagine we could somehow tell the struct:
-
-> "Whenever someone creates one of you...
-
-> automatically set
-
-```cpp
-head = 0;
-tail = 0;
-```
-
-before anyone uses it."
-
-That's exactly the problem constructors solve.
-
----
-
-# ✨ The Constructor
-
-Here's one.
-
-```cpp
-struct RingBuffer
-{
-    uint8_t data[8];
-    uint8_t head;
-    uint8_t tail;
-
-    RingBuffer()
-    {
-        head = 0;
-        tail = 0;
-    }
-};
-```
-
-Notice something.
-
-There is
-
-* no return type
-
-Not even
-
-```cpp
-void
-```
-
-Also...
-
-Its name is exactly the same as the struct.
-
-```cpp
-RingBuffer()
-```
-
-That is the rule.
-
----
-
-# 🤔 What happens now?
-
-Suppose we write
-
-```cpp
-RingBuffer rx;
-```
-
-Question.
-
-Do we call
-
-```cpp
-rx.RingBuffer();
-```
-
-?
-
-No.
-
-We never call it ourselves.
-
-The compiler does.
-
-Conceptually it behaves like this:
-
-```text
-Allocate memory
-
-↓
-
-Call constructor
-
-↓
-
-Object is ready
-```
-
----
-
-# 🧠 Mental Model
-
-Think of a constructor as
-
-> **the birth of an object.**
-
-Before
-
-```cpp
-RingBuffer rx;
-```
-
-there is no object.
-
-After that line
-
-```text
-Memory allocated
-
-↓
-
-Constructor runs
-
-↓
-
-Object is alive
-```
-
-Every object is born exactly once.
-
-And every birth calls the constructor.
-
----
-
-# 🧪 Experiment
-
-```cpp
-struct RingBuffer
-{
-    uint8_t head;
-    uint8_t tail;
-
-    RingBuffer()
-    {
-        Serial.println("Constructor called!");
-
-        head = 0;
-        tail = 0;
-    }
-};
-
-RingBuffer rx;
-RingBuffer tx;
-RingBuffer gps;
-
-void setup()
-{
-    Serial.begin(115200);
-}
-```
-
-Don't run it yet.
-
-### Prediction
-
-How many times will
-
-```text
-Constructor called!
-```
-
-be printed?
-
----
-
-# 🧠 Memory View
-
-Suppose we write
-
-```cpp
-RingBuffer rx;
-```
-
-Conceptually
-
-```text
-Step 1
-
-Allocate memory
-
-+----------------+
-| head           |
-| tail           |
-+----------------+
-
-Step 2
-
-Call constructor
-
-head = 0
-tail = 0
-
-Step 3
-
-Object ready
-```
-
----
-
-# ⚠ Common Beginner Mistakes
-
-### Mistake 1
-
-Thinking the constructor is a normal function.
-
-It isn't.
-
-You never call it directly.
-
----
-
-### Mistake 2
-
-Giving it a return type.
-
-Wrong
-
-```cpp
-void RingBuffer()
-{
-}
-```
-
-Correct
-
-```cpp
-RingBuffer()
-{
-}
-```
-
----
-
-### Mistake 3
-
-Thinking constructors live inside the object.
-
-Remember yesterday?
-
-There is still only **one copy** of the constructor code.
-
-It also receives the hidden
-
-```cpp
-this
-```
-
-pointer.
-
-Inside
-
-```cpp
-RingBuffer()
-{
-    head = 0;
-}
-```
-
-the compiler actually sees something like
-
-```cpp
-this->head = 0;
-```
-
-Exactly like `push()`.
-
----
-
-# 🌍 Real World Connection
-
-Almost every embedded library you've used relies on constructors.
-
-For example, when you write something like:
-
-```cpp
-SomeSensor sensor;
-```
-
-or
-
-```cpp
-SomeDisplay display;
-```
-
-the constructor is often setting up the object's internal state so it's safe to use later. It may initialise counters, configure default settings, or remember which pins or peripherals belong to that instance. The actual hardware setup is often done later with a `begin()` function, but the object itself starts life in a valid state because of its constructor.
-
----
-
-# 🎯 Challenge
-
-Before our next lesson, I want you to answer these questions **without running the code**.
-
-```cpp
-RingBuffer rx;
-RingBuffer tx;
-RingBuffer imu;
-```
-
-1. How many `head` variables exist?
-
-2. How many constructors exist in Flash?
-
-3. How many times will the constructor execute?
-
-4. During the creation of `tx`, what does `this` point to?
-
----
-
-# ✅ Key Takeaways
-
-* A constructor solves the problem of object initialization.
-* A constructor has the same name as the struct/class and **no return type**.
-* The compiler calls the constructor automatically when an object is created.
-* Each object has its own data, but all objects share the same constructor code.
-* Constructors also receive the hidden `this` pointer.
-
----
-
-# 🚀 Preview
-
-Our first constructor always sets `head` and `tail` to zero.
-
-But what if we wanted to create a ring buffer with a **name**, or a motor with a **default speed**, or an LED that already knows which **GPIO pin** it controls?
-
-That leads to **parameterized constructors**, where we can pass information to an object at the moment it's created. That's the next natural step, and it's where embedded libraries start to become really elegant.
-
-
-Perfect. And this lesson is where C++ starts feeling *really* useful for embedded systems.
-
-Up until now, our constructors have always done the same thing:
-
-```cpp
-Motor()
-{
-    speed = 0;
-}
-```
-
-But that's not how real hardware works.
-
-A motor driver needs to know **which pin** it controls.
-
-An OLED display needs to know **which I²C bus** it's on.
-
-A UART needs to know **which baud rate** to use.
-
-A servo needs to know **which PWM channel** it's attached to.
-
-So today's question is:
-
-> **How do we give an object information when it is born?**
-
----
-
-# Lesson 8 - Parameterized Constructors
+# Lesson 9 - References (`&`)
 
 ---
 
@@ -596,203 +22,82 @@ So today's question is:
 
 By the end of this lesson you'll understand:
 
-* Why default constructors aren't always enough.
-* How to pass values into a constructor.
-* Why almost every embedded library uses parameterized constructors.
-* How object creation differs from object configuration.
+* What a reference is.
+* Why references exist.
+* The difference between passing by value and passing by reference.
+* Why almost every embedded library uses references.
+* Why `const Motor&` is everywhere.
 
 ---
 
 # 🔧 Engineering Problem
 
-Let's build a simple motor.
+Let's go back to our `Motor`.
 
 ```cpp
 struct Motor
 {
     int speed;
     int pin;
+    String name;
 
-    Motor()
-    {
-        speed = 0;
-        pin = ???;
-    }
-};
-```
-
-Question:
-
-**What should `pin` be?**
-
-18?
-
-19?
-
-25?
-
-26?
-
-The constructor has no idea.
-
----
-
-Suppose we create two motors.
-
-```cpp
-Motor leftMotor;
-Motor rightMotor;
-```
-
-The left motor is connected to GPIO 18.
-
-The right motor is connected to GPIO 19.
-
-How can one constructor magically know which pin belongs to which object?
-
-It can't.
-
----
-
-## The old solution
-
-We manually configure everything.
-
-```cpp
-Motor leftMotor;
-Motor rightMotor;
-
-void setup()
-{
-    leftMotor.pin = 18;
-    rightMotor.pin = 19;
-
-    leftMotor.speed = 0;
-    rightMotor.speed = 0;
-}
-```
-
-Sound familiar?
-
-It's exactly the same problem constructors solved in the previous lesson.
-
----
-
-# 💡 Discover
-
-Imagine if we could create the object like this:
-
-```cpp
-Motor leftMotor(18);
-Motor rightMotor(19);
-```
-
-Now each object knows its own pin **immediately**.
-
-No extra setup.
-
-No forgetting.
-
----
-
-# Building It
-
-How could we write a constructor that accepts a number?
-
-Maybe like a function?
-
-```cpp
-Motor(int gpio)
-{
-}
-```
-
-That should look familiar.
-
-Functions can receive parameters.
-
-Why not constructors?
-
----
-
-## Implementation
-
-```cpp
-struct Motor
-{
-    int speed;
-    int pin;
-
-    Motor(int gpio)
+    Motor(int gpio, String motorName)
     {
         speed = 0;
         pin = gpio;
+        name = motorName;
     }
 };
+
+Motor leftMotor(18, "Left");
 ```
 
-Notice:
-
-The constructor now has a parameter.
+Now we write a function.
 
 ```cpp
-Motor(int gpio)
+void printMotor(Motor motor)
+{
+    Serial.println(motor.pin);
+}
 ```
 
-When we create the object:
+Then call
 
 ```cpp
-Motor leftMotor(18);
+printMotor(leftMotor);
 ```
 
-The compiler conceptually does:
+Simple question.
+
+---
+
+## 🤔 Discover
+
+When the function begins...
+
+How many `Motor` objects exist?
+
+Think before answering.
+
+Do we have
 
 ```text
-Allocate memory
-
-↓
-
-Call constructor
-
-gpio = 18
-
-↓
-
-speed = 0
-pin = 18
-
-↓
-
-Object ready
+leftMotor
 ```
+
+only?
+
+Or does the function create another one?
 
 ---
 
-# 🧠 Mental Model
-
-Think of the constructor like filling in a registration form.
-
-Every new motor gets the same questions:
-
-```
-What's your GPIO pin?
-```
-
-The answers are different.
-
-```
-Left Motor → 18
-
-Right Motor → 19
-```
-
-The constructor stores those answers inside each object.
+Let's investigate.
 
 ---
 
-# 🧪 Experiment
+# 🧪 Experiment 1
 
-Create this.
+We'll use memory addresses.
 
 ```cpp
 #include <Arduino.h>
@@ -801,23 +106,30 @@ struct Motor
 {
     int speed;
     int pin;
+    String name;
 
-    Motor(int gpio)
+    Motor(int gpio, String motorName)
     {
         speed = 0;
         pin = gpio;
+        name = motorName;
     }
 };
 
-Motor leftMotor(18);
-Motor rightMotor(19);
+Motor leftMotor(18, "Left");
+
+void printMotor(Motor motor)
+{
+    Serial.printf("Inside function : %p\n", &motor);
+}
 
 void setup()
 {
     Serial.begin(115200);
 
-    Serial.printf("Left Pin : %d\n", leftMotor.pin);
-    Serial.printf("Right Pin: %d\n", rightMotor.pin);
+    Serial.printf("Original object : %p\n", &leftMotor);
+
+    printMotor(leftMotor);
 }
 
 void loop()
@@ -827,166 +139,439 @@ void loop()
 
 ---
 
-## Before running...
+## Prediction
 
-Predict:
+Before running...
 
-```
-leftMotor.pin
+Question:
 
-rightMotor.pin
+Will the two addresses be
 
-leftMotor.speed
+the same?
 
-rightMotor.speed
-```
+or
+
+different?
+
+Don't guess.
+
+Reason it out.
 
 ---
 
-# 🧠 Memory View
+# 🧠 Imagine a photocopier
+
+Suppose you have a blueprint.
+
+```
+Original Blueprint
+```
+
+Now someone says
+
+> I need to inspect it.
+
+Option 1
+
+Give them the original.
+
+Option 2
+
+Photocopy it.
+
+Which one is safer?
+
+The copy.
+
+---
+
+That's exactly what C++ does by default.
+
+When you write
+
+```cpp
+void printMotor(Motor motor)
+```
+
+the parameter
+
+```cpp
+motor
+```
+
+is **a copy**.
+
+Not the original.
+
+---
+
+So memory looks like
 
 ```
 leftMotor
 
 +----------------+
-| speed = 0      |
-| pin = 18       |
+| speed          |
+| pin            |
+| name           |
 +----------------+
 
 
-rightMotor
+motor
 
 +----------------+
-| speed = 0      |
-| pin = 19       |
+| speed          |
+| pin            |
+| name           |
 +----------------+
 ```
 
-Notice that **the constructor code is still shared**.
-
-The only thing that changes is the value passed into it.
+Two completely separate objects.
 
 ---
 
-# Let's look behind the curtain
+# Let's prove it
 
-When you write
+Modify the function.
 
 ```cpp
-Motor leftMotor(18);
+void printMotor(Motor motor)
+{
+    motor.speed = 999;
+}
 ```
 
-The compiler behaves *conceptually* like this:
+Then
+
+```cpp
+printMotor(leftMotor);
+
+Serial.println(leftMotor.speed);
+```
+
+Prediction.
+
+Will it print
+
+```text
+999
+```
+
+or
+
+```text
+0
+```
+
+?
+
+---
+
+## Think carefully
+
+If `motor` is a copy...
+
+Changing it should not affect
+
+```cpp
+leftMotor
+```
+
+---
+
+# Why is this bad?
+
+Imagine this struct.
+
+```cpp
+struct Robot
+{
+    Motor motors[4];
+
+    float imu[100];
+
+    float lidar[500];
+
+    RingBuffer telemetry;
+};
+```
+
+That's a pretty large object.
+
+Now suppose we write
+
+```cpp
+void updateRobot(Robot robot)
+{
+}
+```
+
+Every time we call
+
+```cpp
+updateRobot(myRobot);
+```
+
+the compiler copies
+
+the **entire robot**.
+
+Thousands of bytes.
+
+Just to call one function.
+
+On an ESP32...
+
+That's expensive.
+
+---
+
+# 💡 There has to be a better way
+
+Instead of giving someone a photocopy...
+
+What if we simply gave them the original?
+
+Not a copy.
+
+The actual object.
+
+That's what a reference does.
+
+---
+
+# Meet `&`
+
+Now we write
+
+```cpp
+void printMotor(Motor& motor)
+{
+}
+```
+
+Notice only one change.
+
+```cpp
+&
+```
+
+Question.
+
+What does that mean?
+
+It means
+
+> **motor is another name for an existing object.**
+
+Not a copy.
+
+No new memory.
+
+---
+
+Think of it like a nickname.
+
+Suppose your friend is called
 
 ```
-Allocate leftMotor
+Christopher
+```
+
+You call him
+
+```
+Chris
+```
+
+How many people exist?
+
+One.
+
+Two names.
+
+Same person.
+
+That's a reference.
+
+---
+
+Now memory looks like
+
+```
+leftMotor
+
++----------------+
+| speed          |
+| pin            |
+| name           |
++----------------+
+
+motor
+   │
+   │
+   └──────────────► leftMotor
+```
+
+No copy.
+
+---
+
+# Experiment 2
+
+```cpp
+void printMotor(Motor& motor)
+{
+    Serial.printf("%p\n", &motor);
+}
+```
+
+Prediction.
+
+Will the addresses now be
+
+the same
+
+or
+
+different?
+
+---
+
+# Another experiment
+
+```cpp
+void printMotor(Motor& motor)
+{
+    motor.speed = 999;
+}
+```
+
+Then
+
+```cpp
+printMotor(leftMotor);
+
+Serial.println(leftMotor.speed);
+```
+
+Prediction.
+
+999?
+
+0?
+
+Why?
+
+---
+
+# 🧠 Mental Model
+
+Passing by value
+
+```
+leftMotor
 
 ↓
 
-Call constructor
+COPY
 
-this = &leftMotor
+↓
 
-gpio = 18
+motor
 ```
 
-Then inside the constructor:
+Two objects.
 
-```cpp
-pin = gpio;
-```
+---
 
-becomes
-
-```cpp
-this->pin = gpio;
-```
-
-Now create
-
-```cpp
-Motor rightMotor(19);
-```
-
-Exactly the same constructor runs.
-
-The only differences are:
+Passing by reference
 
 ```
-this = &rightMotor
+leftMotor
 
-gpio = 19
+▲
+│
+│
+motor
 ```
 
-Everything else is identical.
+One object.
+
+Two names.
 
 ---
 
 # 🌍 Real World Connection
 
-Think about libraries you've already seen.
-
-For example, an LED driver might look like:
+Imagine your drone.
 
 ```cpp
-Led statusLed(2);
+struct DroneState
+{
+    IMU imu;
+    GPS gps;
+    Battery battery;
+    Motors motors;
+};
 ```
 
-A servo might look like:
+Suppose this object is
+
+4 KB.
+
+Passing by value
 
 ```cpp
-Servo steering(15);
+void update(DroneState drone)
 ```
 
-A motor driver:
+copies
+
+4 KB
+
+every function call.
+
+Passing by reference
 
 ```cpp
-Motor leftMotor(18);
+void update(DroneState& drone)
 ```
 
-They all follow the same pattern:
+copies
 
-> **Tell the object everything it needs to know at the moment it is created.**
+nothing.
 
-That makes it much harder to misuse.
+Just another name.
+
+Huge performance improvement.
 
 ---
 
 # 🎯 Challenge
 
-Without running the code, answer these:
+Without compiling, answer these.
 
 ```cpp
-Motor frontLeft(4);
-Motor frontRight(5);
-Motor rearLeft(18);
-Motor rearRight(19);
+Motor leftMotor(18, "Left");
+
+void stopMotor(Motor& motor)
+{
+    motor.speed = 0;
+}
+
+void setup()
+{
+    leftMotor.speed = 120;
+
+    stopMotor(leftMotor);
+}
 ```
 
-1. How many `pin` variables exist?
-2. How many constructor functions exist?
-3. How many times is the constructor executed?
-4. During the creation of `rearLeft`, what are:
-
-   * `this`
-   * `gpio`
-
----
-
-# ⭐ Bonus Challenge
-
-Extend `Motor` so it also stores a **name**.
-
-For example:
-
-```cpp
-Motor leftMotor("Left", 18);
-Motor rightMotor("Right", 19);
-```
-
-Think about what the constructor would look like before you try to code it.
-
-(Hint: constructors can take **multiple parameters**, just like functions.)
+1. How many `Motor` objects exist after `stopMotor(leftMotor)` is called?
+2. Is a new `Motor` created?
+3. What is `leftMotor.speed` after the function returns?
+4. If you printed `&leftMotor` and `&motor` inside `stopMotor`, would the addresses match?
 
 ---
 
@@ -994,71 +579,87 @@ Think about what the constructor would look like before you try to code it.
 
 ### Mistake 1
 
-Thinking this calls the constructor later:
+Thinking `&` always means "address of."
+
+You already know this usage:
 
 ```cpp
-leftMotor.Motor(18);
+&leftMotor
 ```
 
-It doesn't.
+That means:
 
-Constructors only run **once**, when the object is created.
+> Give me the address.
+
+But here:
+
+```cpp
+Motor& motor
+```
+
+the `&` is part of the **type declaration**.
+
+It means:
+
+> This variable is a reference.
+
+Same symbol.
+
+Different meaning depending on the context.
+
+We'll explore why C++ reused the same symbol in a later lesson.
 
 ---
 
 ### Mistake 2
 
-Trying to create an object like this:
+Thinking a reference creates another object.
 
-```cpp
-Motor motor;
-```
+It doesn't.
 
-When you've only defined:
-
-```cpp
-Motor(int gpio);
-```
-
-Ask yourself: if the constructor requires a GPIO pin, what value should the compiler invent? It can't, so this won't compile.
+It creates another **name** for the same object.
 
 ---
 
 # ✅ Key Takeaways
 
-* Constructors can accept parameters, just like functions.
-* Parameterized constructors let each object start with different data.
-* The constructor still exists only once in program memory.
-* Each object gets its own member variables.
-* `this` points to the object being created, while the constructor parameters carry the values you supplied.
+* Passing by value creates a copy.
+* Passing by reference creates no copy.
+* A reference is another name for an existing object.
+* References improve performance for large objects.
+* Modifying a reference modifies the original object.
 
 ---
 
 # 🚀 Preview
 
-After this lesson, you're going to hit a practical issue.
+There is still one danger with references.
 
-Imagine you have this:
-
-```cpp
-Motor leftMotor(18);
-```
-
-Now you write a function:
+Suppose you write:
 
 ```cpp
-void testMotor(Motor motor)
+void printMotor(Motor& motor)
 {
-    ...
+    Serial.println(motor.pin);
 }
 ```
 
-What actually happens when you pass `leftMotor` into that function?
+This function only wants to **read** the motor.
 
-Does C++ create a new `Motor`?
+But because it's a non-const reference, it could accidentally do this:
 
-Does it copy all the data?
+```cpp
+motor.speed = 999;
+```
 
-Or can we avoid copying altogether?
+How can we tell the compiler:
 
-That naturally leads us to one of the most important features in modern C++ for embedded systems: **references (`&`)**. Once you understand references, you'll know when data is copied, when it isn't, and why passing large objects by reference is such a common pattern in embedded libraries.
+> "I want the efficiency of a reference, but I promise not to modify the object."
+
+That leads us naturally to one of the most common patterns in modern C++:
+
+```cpp
+const Motor& motor
+```
+
+Once you understand that, you'll finally know why nearly every professional embedded API uses `const` references.
